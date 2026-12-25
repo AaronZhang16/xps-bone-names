@@ -1,12 +1,13 @@
 """Plan XPS bone names from rest-space geometry without changing the source rig."""
 
+from __future__ import annotations
+
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence, Set
+from collections.abc import Iterable, Iterator, Set
 from dataclasses import dataclass
-from itertools import pairwise
-from typing import Any, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Sequence
 
 from xps_bone_names.aliases import ALIASES, key
 
@@ -19,15 +20,18 @@ ZONE_LIMITS = (60, 120)
 CENTER_ANGLE = 7
 
 Vector = Sequence[float]
-Bone = dict[str, Any]
-Bones = dict[str, Bone]
+Bone = Dict[str, Any]
+Bones = Dict[str, Bone]
 
+if TYPE_CHECKING:
+    # Blender 2.80 ships Python 3.7, which has no typing.TypedDict.
+    from typing import TypedDict
 
-class NamingPlan(TypedDict):
-    """Preview rows in input order, with frame details and warnings."""
+    class NamingPlan(TypedDict):
+        """Preview rows in input order, with frame details and warnings."""
 
-    summary: dict[str, Any]
-    bones: list[Bone]
+        summary: dict[str, Any]
+        bones: list[Bone]
 
 
 class _Frame(NamedTuple):
@@ -61,12 +65,19 @@ class _Chain:
         return "left" if self.angle > 0 else "right"
 
 
+def _components(*vectors: Vector) -> Iterator[tuple[float, ...]]:
+    """Reject incomplete coordinates before zip can silently truncate them."""
+    if any(len(vector) != 3 for vector in vectors):
+        raise ValueError("骨骼坐标必须包含 XYZ 三个分量")
+    return zip(*vectors)
+
+
 def _dot(first: Vector, second: Vector) -> float:
-    return sum(x * y for x, y in zip(first, second, strict=True))
+    return sum(x * y for x, y in _components(first, second))
 
 
 def _subtract(first: Vector, second: Vector) -> Vector:
-    return tuple(x - y for x, y in zip(first, second, strict=True))
+    return tuple(x - y for x, y in _components(first, second))
 
 
 def _scale(vector: Vector, factor: float) -> Vector:
@@ -78,7 +89,7 @@ def _length(vector: Vector) -> float:
 
 
 def _mean(vectors: Sequence[Vector]) -> Vector:
-    return tuple(sum(column) / len(vectors) for column in zip(*vectors, strict=True))
+    return tuple(sum(column) / len(vectors) for column in _components(*vectors))
 
 
 def _unit(vector: Vector) -> Vector:
@@ -316,7 +327,7 @@ def _name_cloth(cloth: Bones, frame: _Frame, prefix: str) -> None:
     for sides in groups.values():
         for bucket in sides.values():
             bucket.sort(key=lambda item: (abs(item.angle), item.radius, item.bones[0]["name"]))
-            for first, second in pairwise(bucket):
+            for first, second in zip(bucket, bucket[1:]):
                 if abs(abs(first.angle) - abs(second.angle)) < 3:
                     first.notes.append("同向多链，检查层次")
                     second.notes.append("同向多链，检查层次")

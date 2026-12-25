@@ -1,6 +1,7 @@
 """Blender preview, manual garment selection and export-copy operators."""
 
-from typing import Any
+# Do not defer annotations here. Blender needs the actual RNA property objects.
+from typing import Any, Set
 
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
@@ -94,7 +95,7 @@ class XPN_OT_Scan(Operator):
         """Require an active rig outside Edit mode."""
         return _can_scan(context)
 
-    def execute(self, context: Context) -> set[str]:
+    def execute(self, context: Context) -> Set[str]:
         """Replace the preview after a successful scan."""
         state = context.window_manager.xpn
         rig = context.active_object
@@ -125,7 +126,7 @@ class XPN_OT_Cloth(Operator):
         """Allow a garment override only in the previewed rig's Pose mode."""
         return _current(context) and context.active_object.mode == "POSE"
 
-    def execute(self, context: Context) -> set[str]:
+    def execute(self, context: Context) -> Set[str]:
         """Number a complete set of selected garment chains."""
         state = context.window_manager.xpn
         selected = {bone.name for bone in (context.selected_pose_bones or [])}
@@ -167,7 +168,7 @@ class XPN_OT_Build(Operator):
         """Only use a preview belonging to the current scene and rig."""
         return _current(context)
 
-    def execute(self, context: Context) -> set[str]:
+    def execute(self, context: Context) -> Set[str]:
         """Select the new export objects on success."""
         state = context.window_manager.xpn
         rig = context.active_object

@@ -1,5 +1,7 @@
 """Fast naming checks that require neither Blender nor a character file."""
 
+from __future__ import annotations
+
 import math
 import unittest
 from copy import deepcopy
@@ -55,6 +57,21 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(rows["b1"]["mirror"], "c1")
         shuffled = plan(reversed(bones), forward="-Y")
         self.assertEqual(rows, {row["name"]: row for row in shuffled["bones"]})
+
+    def test_incomplete_coordinates(self) -> None:
+        """Do not infer a direction from a truncated hip position."""
+        bones = _skeleton() + _chain("a", 30)
+        bones[0]["head"] = (0.1, 0)
+        result = plan(bones, forward="-Y")
+        self.assertIn("XYZ", result["summary"]["warnings"][0])
+        self.assertFalse(result["bones"][-1]["target"])
+
+    def test_close_chains(self) -> None:
+        """Mark both members of each close pair for review."""
+        bones = _skeleton() + _chain("a", 30) + _chain("b", 32) + _chain("c", 34)
+        rows = {row["name"]: row for row in plan(bones, forward="-Y")["bones"]}
+        for name in ("a0", "b0", "c0"):
+            self.assertIn("同向多链", rows[name]["reason"])
 
     def test_missing_front(self) -> None:
         """Abstain when the rig supplies no front reference."""

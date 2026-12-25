@@ -1,5 +1,7 @@
 """Read an MMD rest skeleton and build a separate scene for the XPS exporter."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any

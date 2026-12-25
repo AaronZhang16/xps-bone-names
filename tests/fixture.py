@@ -1,11 +1,12 @@
 """Synthetic MMD-style rig with eight unnamed three-segment skirt chains."""
 
 from math import cos, radians, sin
+from typing import Tuple
 
 import bpy
 from bpy.types import Object
 
-Point = tuple[float, float, float]
+Point = Tuple[float, float, float]
 ANGLES = (0, 35, 75, 135, 180, 225, 285, 325)
 CHAINS = len(ANGLES)
 
@@ -62,7 +63,7 @@ def _make_rig() -> Object:
     return rig
 
 
-def make_fixture() -> tuple[Object, Object]:
+def make_fixture() -> Tuple[Object, Object]:
     """Build a weighted skirt in a rotated, translated and scaled local frame."""
     rig = _make_rig()
     mesh = bpy.data.meshes.new("DemoCloth")

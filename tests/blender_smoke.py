@@ -1,5 +1,7 @@
 """Exercise the Blender operators against the working tree or a ZIP after --."""
 
+from __future__ import annotations
+
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -83,7 +85,9 @@ def _run(rig: Object, skirt: Object) -> None:
     assert not rows["q01_0"].dest
     rows["頭"].dest = "test head"
     bpy.ops.object.mode_set(mode="POSE")
-    for bone in rig.data.bones:
+    # Blender 5.0 moved selection state from Bone to PoseBone.
+    bones = rig.pose.bones if bpy.app.version >= (5, 0, 0) else rig.data.bones
+    for bone in bones:
         bone.select = bone.name.startswith("q")
     state.prefix = "coat"
     assert bpy.ops.xpn.cloth() == {"FINISHED"}

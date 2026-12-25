@@ -1,5 +1,7 @@
 """XPS body names and the Japanese, Chinese and English labels they match."""
 
+from __future__ import annotations
+
 import re
 import unicodedata
 
