@@ -19,12 +19,40 @@ CHAIN_TYPES = [(code, title, code) for code, title in CATEGORIES.items()] + [
 FORWARD_AXES = [("AUTO", "自动", "")] + [(sign + axis, sign + axis, "骨架局部坐标") for axis in "XYZ" for sign in "+-"]
 
 
+def _group(item: Any) -> str:
+    """Use the editable target as the only source of naming status."""
+    return "NAMED" if item.dest.strip() else "UNNAMED"
+
+
+def _active(state: Any) -> bool:
+    return 0 <= state.index < len(state.items) and _group(state.items[state.index]) == state.view
+
+
+def _select_visible(state: Any, context: Context) -> None:
+    """UIList uses unfiltered collection indices. Never keep an invisible selection."""
+    if not _active(state):
+        state.index = next((i for i, item in enumerate(state.items) if _group(item) == state.view), -1)
+
+
+def _follow_selection(state: Any, context: Context) -> None:
+    if 0 <= state.index < len(state.items):
+        group = _group(state.items[state.index])
+        if state.view != group:
+            state.view = group
+
+
+def _target_changed(item: Any, context: Context) -> None:
+    state = item.id_data.xpn
+    if 0 <= state.index < len(state.items) and item == state.items[state.index]:
+        _follow_selection(state, context)
+
+
 class XPN_PG_Item(PropertyGroup):
     """One preview row. An empty destination retains the source name."""
 
     src: StringProperty()
     parent: StringProperty()
-    dest: StringProperty(name="目标名", description="留空保留原名")
+    dest: StringProperty(name="目标名", description="留空保留原名", update=_target_changed)
     suggestion: StringProperty()
     segment: StringProperty()
     category: StringProperty()
@@ -37,7 +65,13 @@ class XPN_PG_State(PropertyGroup):
     """Unsaved preview tied to the armature that supplied the bone list."""
 
     items: CollectionProperty(type=XPN_PG_Item)
-    index: IntProperty(default=0)
+    index: IntProperty(default=-1, update=_follow_selection)
+    view: EnumProperty(
+        name="命名状态",
+        items=[("NAMED", "已命名", "目标名已填写"), ("UNNAMED", "未命名", "目标名为空，导出时保留原名")],
+        default="NAMED",
+        update=_select_visible,
+    )
     rig: PointerProperty(type=Object)
     scene_ref: PointerProperty(type=Scene)
     message: StringProperty()
@@ -48,6 +82,16 @@ class XPN_PG_State(PropertyGroup):
 
 class XPN_UL_Items(UIList):
     """Show original and proposed names next to each other."""
+
+    def draw_filter(self, context: Context, layout: UILayout) -> None:
+        """Replace Blender's default filter controls, which can invert the selected group."""
+        layout.label(text="选中一行可查看命名依据和修改目标名", icon="INFO")
+
+    def filter_items(self, context: Context, data: Any, propname: str) -> Any:
+        """Filter the single source collection without mutating export order or indices."""
+        view = data.view
+        visible = self.bitflag_filter_item
+        return [visible if _group(item) == view else 0 for item in getattr(data, propname)], []
 
     def draw_item(
         self,
@@ -61,10 +105,10 @@ class XPN_UL_Items(UIList):
         index: int = 0,
         flt_flag: int = 0,
     ) -> None:
-        """Flag rows needing review without preventing manual edits."""
-        row = layout.split(factor=0.39)
-        row.label(text=item.src, icon="QUESTION" if item.warn else "BONE_DATA")
-        row.label(text=item.dest or item.src)
+        """A review flag does not make an existing target disappear."""
+        row = layout.split(factor=0.42)
+        row.label(text=item.src, icon="CHECKBOX_HLT" if _group(item) == "NAMED" else "QUESTION")
+        row.label(text=item.dest.strip() or "保留原名")
 
 
 def _can_scan(context: Context) -> bool:
@@ -128,10 +172,11 @@ class XPN_OT_Scan(Operator):
         state.rig = rig
         state.scene_ref = context.scene
         state.items.clear()
-        state.index = 0
+        state.index = -1
         state.message = " / ".join(result["summary"]["warnings"])
         for row in sorted(result["bones"], key=lambda r: (not bool(r["chain"]), r["target"] or "~", r["name"])):
             _fill(state.items.add(), row)
+        state.index = next((i for i, item in enumerate(state.items) if _group(item) == "NAMED"), 0)
         return {"FINISHED"}
 
 
@@ -154,7 +199,7 @@ class XPN_OT_Cloth(Operator):
             return {"CANCELLED"}
         items = {item.src: item for item in state.items}
         if self.from_list or context.mode != "POSE":
-            if not 0 <= state.index < len(state.items):
+            if not _active(state):
                 return {"CANCELLED"}
             selected = {state.items[state.index].src}
         else:
@@ -181,7 +226,6 @@ class XPN_OT_Cloth(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
-        updated = 0
         for row in result["bones"]:
             item = items[row["name"]]
             changed = item.segment in roots
@@ -189,12 +233,12 @@ class XPN_OT_Cloth(Operator):
             _fill(item, row)
             if edit is not None:
                 item.dest = edit
-            if changed and item.dest:
-                updated += 1
-        state.index = next(
-            (i for i, item in enumerate(state.items) if item.src in selected and item.segment in roots), state.index
-        )
-        state.message = f"已更新 {len(roots)} 条链，建议改名 {updated} 根"
+        # If the selected joint is a zero-weight bridge, focus a named sibling in its chain.
+        affected = [(i, item) for i, item in enumerate(state.items) if item.segment in roots]
+        if affected:
+            eligible = [(i, item) for i, item in affected if _group(item) == "NAMED"] or affected
+            state.index = next((i for i, item in eligible if item.src in selected), eligible[0][0])
+        state.message = f"已更新 {len(roots)} 条链"
         if result["summary"]["warnings"]:
             state.message += " / " + " / ".join(result["summary"]["warnings"])
         return {"FINISHED"}
@@ -251,23 +295,36 @@ class XPN_PT_Names(Panel):
             return
         layout.operator("xpn.scan", icon="VIEWZOOM")
         if _current(context):
-            changed = sum(bool(item.dest and item.dest != item.src) for item in state.items)
-            layout.label(text=f"改名 {changed} 根，保留 {len(state.items) - changed} 根")
-            layout.template_list("XPN_UL_Items", "", state, "items", state, "index", rows=8)
-            if 0 <= state.index < len(state.items):
+            named = sum(_group(item) == "NAMED" for item in state.items)
+            unnamed = len(state.items) - named
+            tabs = layout.row(align=True)
+            tabs.prop_enum(state, "view", "NAMED", text=f"已命名 {named}", icon="CHECKBOX_HLT")
+            tabs.prop_enum(state, "view", "UNNAMED", text=f"未命名 {unnamed}", icon="QUESTION")
+            if (named if state.view == "NAMED" else unnamed) > 0:
+                layout.template_list("XPN_UL_Items", state.view, state, "items", state, "index", rows=8, sort_lock=True)
+            else:
+                layout.label(text="该组暂无骨骼", icon="INFO")
+            if _active(state):
                 item = state.items[state.index]
                 layout.prop(item, "dest")
                 category = CATEGORIES.get(item.category, "")
                 if category:
                     layout.label(text=("手动分类  " if item.override else "自动分类  ") + category)
-                layout.label(text=item.note)
+                if item.dest != item.suggestion:
+                    layout.label(text="手动输入目标名" if item.dest.strip() else "已清空目标名，保留原名")
+                elif item.override == "keep":
+                    layout.label(text="已指定保留原名")
+                else:
+                    layout.label(text=item.note, icon="INFO" if item.warn else "NONE")
             if state.message:
                 layout.label(text=state.message)
             box = layout.box()
             box.prop(state, "prefix", text="类别")
             if context.mode == "POSE":
                 box.operator("xpn.cloth", text="应用到姿态选中链").from_list = False
-            box.operator("xpn.cloth", text="应用到列表当前链").from_list = True
+            current = box.row()
+            current.enabled = _active(state)
+            current.operator("xpn.cloth", text="应用到列表当前链").from_list = True
             layout.operator("xpn.build", icon="DUPLICATE")
         layout.prop(state, "extra")
         if state.extra:

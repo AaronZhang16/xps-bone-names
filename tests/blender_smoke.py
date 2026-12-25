@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import bpy
 from bpy.types import Object
@@ -69,11 +71,41 @@ def _check_deformation(rig: Object, mesh: Object) -> None:
             assert max(shifts) < 1e-5, "Left root also moved the right hem"
 
 
+def _check_view(view: str, count: int, selected: str = "") -> None:
+    """Exercise UIList callbacks with real RNA rows and a recording layout in background mode."""
+    ui = import_module("xps_bone_names.ui")
+    context = bpy.context
+    state = context.window_manager.xpn
+    assert state.view == view
+    listing = SimpleNamespace(bitflag_filter_item=1)
+    flags, order = ui.XPN_UL_Items.filter_items(listing, context, state, "items")
+    named = view == "NAMED"
+    assert not order and sum(flags) == count, (view, sum(flags), count)
+    assert flags == [int(bool(row.dest.strip()) == named) for row in state.items]
+    if not count:
+        assert state.index == -1
+        return
+    assert 0 <= state.index < len(flags) and flags[state.index]
+    item = state.items[state.index]
+    if selected:
+        assert item.src == selected
+    layout = Mock()
+    ui.XPN_UL_Items.draw_item(listing, context, layout, state, item, 0, state, "index")
+    icon = "CHECKBOX_HLT" if named else "QUESTION"
+    layout.split.return_value.label.assert_any_call(text=item.src, icon=icon)
+
+
 def _run(rig: Object, skirt: Object) -> None:
     context = bpy.context
     scene = context.scene
     state = context.window_manager.xpn
     assert bpy.ops.xpn.scan() == {"FINISHED"}
+    _check_view("NAMED", 49)
+    state.view = "UNNAMED"
+    _check_view("UNNAMED", 0)
+    assert bpy.ops.xpn.cloth(from_list=True) == {"CANCELLED"}
+    state.view = "NAMED"
+    _check_view("NAMED", 49)
     _check_deformation(*_check_export(rig, skirt, "skirt"))
     print("PASS automatic names, copy isolation, weights, hierarchy and one-sided deformation")
 
@@ -83,6 +115,15 @@ def _run(rig: Object, skirt: Object) -> None:
     assert bpy.ops.xpn.scan() == {"FINISHED"}
     rows = {item.src: item for item in state.items}
     assert not rows["q01_0"].dest
+    _check_view("NAMED", 25)
+    state.view = "UNNAMED"
+    _check_view("UNNAMED", 24)
+    current = state.items[state.index]
+    current.dest = "custom ribbon"
+    _check_view("NAMED", 26, current.src)
+    current.dest = "   "
+    _check_view("UNNAMED", 24, current.src)
+    current.dest = ""
     rows["頭"].dest = "test head"
     bpy.ops.object.mode_set(mode="POSE")
     # Blender 5.0 moved selection state from Bone to PoseBone.
@@ -91,6 +132,7 @@ def _run(rig: Object, skirt: Object) -> None:
         bone.select = bone.name == "q04_1"
     state.prefix = "tail"
     assert bpy.ops.xpn.cloth() == {"FINISHED"}
+    _check_view("NAMED", 28, "q04_1")
     assert [rows[f"q04_{n}"].dest for n in range(3)] == ["tail 1a", "tail 1b", "tail 1c"]
     assert not rows["q03_1"].dest and not rows["q05_1"].dest
 
@@ -99,20 +141,28 @@ def _run(rig: Object, skirt: Object) -> None:
         state.prefix = category
         assert bpy.ops.xpn.cloth(from_list=True) == {"FINISHED"}
 
+    state.view = "UNNAMED"
+    _check_view("UNNAMED", 21)
     apply_from_list("q01_2", "arm ribbon")
+    assert rows["q01_2"].warn  # No mirror, but the manually assigned name is usable.
+    _check_view("NAMED", 31, "q01_2")
     assert rows["q01_0"].dest == "arm left ribbon 1a"
     assert rows["q04_1"].dest == "tail 1b"
     apply_from_list("q04_0", "keep")
+    _check_view("UNNAMED", 21, "q04_0")
     assert not rows["q04_1"].dest and rows["q04_1"].override == "keep"
     apply_from_list("q01_1", "auto")
+    _check_view("UNNAMED", 24, "q01_1")
     assert not rows["q01_0"].dest and not rows["q01_0"].override
     assert rows["頭"].dest == "test head"
+    print("PASS filtered rows, selection, count and icons after manual edits, category, keep and reset")
     print("PASS single-bone classification, list override, keep, reset and independent edits")
 
     for bone in bones:
         bone.select = bone.name.startswith("q")
     state.prefix = "coat"
     assert bpy.ops.xpn.cloth() == {"FINISHED"}
+    _check_view("NAMED", 49)
     copy, _ = _check_export(rig, skirt, "coat")
     assert "test head" in copy.data.bones
     print("PASS manual chain selection and edited names")
