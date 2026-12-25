@@ -4,11 +4,14 @@
 from typing import Any, Set
 
 import bpy
+from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Context, Object, Operator, Panel, PropertyGroup, Scene, UILayout, UIList
 
+from xps_bone_names import bl_info
 from xps_bone_names.aliases import ALIASES, key
 from xps_bone_names.categories import CATEGORIES, Bone
+from xps_bone_names.focus import focus_bone, restore_display
 from xps_bone_names.planning import plan
 from xps_bone_names.scene import create_copy, extract
 
@@ -22,6 +25,16 @@ FORWARD_AXES = [("AUTO", "自动", "")] + [(sign + axis, sign + axis, "骨架局
 def _group(item: Any) -> str:
     """Use the editable target as the only source of naming status."""
     return "NAMED" if item.dest.strip() else "UNNAMED"
+
+
+def _checkable(item: Any) -> bool:
+    return bool(item.segment) and _group(item) == "UNNAMED"
+
+
+def _checked(state: Any) -> list:
+    if state.view != "UNNAMED":
+        return []
+    return [item for item in state.items if item.checked and _checkable(item)]
 
 
 def _active(state: Any) -> bool:
@@ -43,6 +56,8 @@ def _follow_selection(state: Any, context: Context) -> None:
 
 def _target_changed(item: Any, context: Context) -> None:
     state = item.id_data.xpn
+    if item.checked and not _checkable(item):
+        item.checked = False
     if 0 <= state.index < len(state.items) and item == state.items[state.index]:
         _follow_selection(state, context)
 
@@ -59,12 +74,21 @@ class XPN_PG_Item(PropertyGroup):
     override: StringProperty()
     note: StringProperty()
     warn: BoolProperty()
+    checked: BoolProperty(name="勾选骨链", description="批量指定整链类别，同一条链只需勾选一节")
+
+
+class XPN_PG_DisplayChange(PropertyGroup):
+    """One reversible visibility setting for the preview rig."""
+
+    field: StringProperty()
+    previous: BoolProperty()
 
 
 class XPN_PG_State(PropertyGroup):
     """Unsaved preview tied to the armature that supplied the bone list."""
 
     items: CollectionProperty(type=XPN_PG_Item)
+    display_changes: CollectionProperty(type=XPN_PG_DisplayChange)
     index: IntProperty(default=-1, update=_follow_selection)
     view: EnumProperty(
         name="命名状态",
@@ -85,7 +109,7 @@ class XPN_UL_Items(UIList):
 
     def draw_filter(self, context: Context, layout: UILayout) -> None:
         """Replace Blender's default filter controls, which can invert the selected group."""
-        layout.label(text="选中一行可查看命名依据和修改目标名", icon="INFO")
+        layout.label(text="点击骨名定位，勾选多行可批量改类", icon="INFO")
 
     def filter_items(self, context: Context, data: Any, propname: str) -> Any:
         """Filter the single source collection without mutating export order or indices."""
@@ -105,10 +129,23 @@ class XPN_UL_Items(UIList):
         index: int = 0,
         flt_flag: int = 0,
     ) -> None:
-        """A review flag does not make an existing target disappear."""
-        row = layout.split(factor=0.42)
-        row.label(text=item.src, icon="CHECKBOX_HLT" if _group(item) == "NAMED" else "QUESTION")
-        row.label(text=item.dest.strip() or "保留原名")
+        """Only explicit name clicks change the pose selection, including repeat clicks."""
+        if _group(item) == "NAMED":
+            split = layout.split(factor=0.42)
+            left = split.row()
+            left.alignment = "LEFT"
+            left.operator("xpn.focus", text=item.src, icon="CHECKBOX_HLT", translate=False, emboss=False).index = index
+            right = split.row()
+            right.alignment = "LEFT"
+            right.operator("xpn.focus", text=item.dest.strip(), translate=False, emboss=False).index = index
+        else:
+            row = layout.row(align=True)
+            check = row.row(align=True)
+            check.enabled = _checkable(item)
+            check.prop(item, "checked", text="")
+            label = row.row()
+            label.alignment = "LEFT"
+            label.operator("xpn.focus", text=item.src, icon="QUESTION", translate=False, emboss=False).index = index
 
 
 def _can_scan(context: Context) -> bool:
@@ -123,7 +160,8 @@ def _current(context: Context) -> bool:
     )
 
 
-def _fill(item: XPN_PG_Item, record: Bone) -> None:
+def _fill(item: XPN_PG_Item, record: Bone, preserve_edit: bool = False) -> None:
+    edit = item.dest if preserve_edit and item.dest != item.suggestion else None
     item.src = record["name"]
     item.parent = record["parent"]
     item.segment = record["segment"]
@@ -133,7 +171,7 @@ def _fill(item: XPN_PG_Item, record: Bone) -> None:
     item.warn = record["status"] == "review"
     # Uncertain body aliases (e.g. competing D bones) stay opt-in.
     item.suggestion = "" if item.warn and not record["chain"] else record["target"]
-    item.dest = item.suggestion
+    item.dest = edit if edit is not None else item.suggestion
 
 
 def _same_hierarchy(state: XPN_PG_State) -> bool:
@@ -169,6 +207,7 @@ class XPN_OT_Scan(Operator):
         except (ValueError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        restore_display(state)
         state.rig = rig
         state.scene_ref = context.scene
         state.items.clear()
@@ -180,6 +219,67 @@ class XPN_OT_Scan(Operator):
         return {"FINISHED"}
 
 
+class XPN_OT_Focus(Operator):
+    """Select a source bone in the viewport independently of batch checkboxes."""
+
+    bl_idname = "xpn.focus"
+    bl_label = "定位骨骼"
+    bl_description = "进入姿态模式并高亮这一根原骨骼，保留列表勾选"
+    bl_options = {"INTERNAL"}
+    index: IntProperty(default=-1, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context: Context) -> bool:
+        return _current(context)
+
+    def execute(self, context: Context) -> Set[str]:
+        state = context.window_manager.xpn
+        if not 0 <= self.index < len(state.items):
+            return {"CANCELLED"}
+        state.index = self.index
+        try:
+            focus_bone(state, context, state.items[self.index].src)
+        except (ValueError, RuntimeError, AttributeError, TypeError) as error:
+            restore_display(state)
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        if context.area and context.area.type == "VIEW_3D":
+            overlay = context.space_data.overlay
+            if not overlay.show_overlays or not overlay.show_bones:
+                self.report({"WARNING"}, "骨骼已选中，请在视图叠加层中启用骨骼显示")
+        return {"FINISHED"}
+
+
+class XPN_OT_RestoreDisplay(Operator):
+    """End temporary display overrides while leaving the preview intact."""
+
+    bl_idname = "xpn.restore_display"
+    bl_label = "恢复骨架显示"
+    bl_description = "还原定位时临时改变的骨骼可见性和在前面显示设置"
+
+    def execute(self, context: Context) -> Set[str]:
+        restore_display(context.window_manager.xpn)
+        return {"FINISHED"}
+
+
+class XPN_OT_CheckAll(Operator):
+    """Mark only unnamed attachment rows. Never include aliases or control bones."""
+
+    bl_idname = "xpn.check_all"
+    bl_label = "批量勾选"
+    bl_description = "全选或清空未命名列表中可指定类别的骨骼"
+    value: BoolProperty(default=True, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context: Context) -> bool:
+        return _current(context) and context.window_manager.xpn.view == "UNNAMED"
+
+    def execute(self, context: Context) -> Set[str]:
+        for item in context.window_manager.xpn.items:
+            item.checked = self.value and _checkable(item)
+        return {"FINISHED"}
+
+
 class XPN_OT_Cloth(Operator):
     """Change one or more entire chains, then re-number their peer groups."""
 
@@ -187,6 +287,7 @@ class XPN_OT_Cloth(Operator):
     bl_label = "应用到整链"
     bl_description = "选一节即可改整链，到分叉处停止。保留其他链的手工改名"
     from_list: BoolProperty(default=False, options={"SKIP_SAVE"})
+    from_checked: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context: Context) -> bool:
@@ -198,12 +299,18 @@ class XPN_OT_Cloth(Operator):
             self.report({"ERROR"}, "骨架层级已更改，请重新预览")
             return {"CANCELLED"}
         items = {item.src: item for item in state.items}
-        if self.from_list or context.mode != "POSE":
+        if self.from_checked:
+            selected = {item.src for item in _checked(state)}
+            if not selected:
+                self.report({"WARNING"}, "请在未命名列表勾选要处理的骨链")
+                return {"CANCELLED"}
+        elif self.from_list or context.mode != "POSE":
             if not _active(state):
                 return {"CANCELLED"}
             selected = {state.items[state.index].src}
         else:
-            selected = {bone.name for bone in (context.selected_pose_bones or [])}
+            # Pose mode can include several armatures with identical source bone names.
+            selected = {bone.name for bone in (context.selected_pose_bones_from_active_object or [])}
         roots = {items[name].segment for name in selected if name in items and items[name].segment}
         if not roots:
             self.report({"WARNING"}, "请选择一节附件骨，人体骨和传动骨不参与整链改类")
@@ -229,15 +336,15 @@ class XPN_OT_Cloth(Operator):
         for row in result["bones"]:
             item = items[row["name"]]
             changed = item.segment in roots
-            edit = item.dest if not changed and item.dest != item.suggestion else None
-            _fill(item, row)
-            if edit is not None:
-                item.dest = edit
+            _fill(item, row, preserve_edit=not changed)
+            if changed:
+                item.checked = False
         # If the selected joint is a zero-weight bridge, focus a named sibling in its chain.
         affected = [(i, item) for i, item in enumerate(state.items) if item.segment in roots]
         if affected:
             eligible = [(i, item) for i, item in affected if _group(item) == "NAMED"] or affected
-            state.index = next((i for i, item in eligible if item.src in selected), eligible[0][0])
+            if not any(i == state.index and item.src in selected for i, item in eligible):
+                state.index = next((i for i, item in eligible if item.src in selected), eligible[0][0])
         state.message = f"已更新 {len(roots)} 条链"
         if result["summary"]["warnings"]:
             state.message += " / " + " / ".join(result["summary"]["warnings"])
@@ -265,6 +372,7 @@ class XPN_OT_Build(Operator):
             return {"CANCELLED"}
         rig = context.active_object
         changes = {item.src: " ".join(item.dest.split()).lower() or item.src for item in state.items}
+        restore_display(state)
         try:
             output = create_copy(context.scene, rig, changes)
         except (ValueError, RuntimeError, KeyError) as error:
@@ -281,7 +389,7 @@ class XPN_OT_Build(Operator):
 class XPN_PT_Names(Panel):
     """Main sidebar panel for the XPS workflow."""
 
-    bl_label = "XPS 骨骼命名"
+    bl_label = "XPS 骨骼命名  " + ".".join(map(str, bl_info["version"]))
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "XPS Names"
@@ -290,6 +398,8 @@ class XPN_PT_Names(Panel):
         """Show the current preview and the operators available in this mode."""
         state = context.window_manager.xpn
         layout = self.layout
+        if state.display_changes:
+            layout.operator("xpn.restore_display", icon="LOOP_BACK")
         if not _can_scan(context):
             layout.label(text="请选中骨架")
             return
@@ -300,6 +410,11 @@ class XPN_PT_Names(Panel):
             tabs = layout.row(align=True)
             tabs.prop_enum(state, "view", "NAMED", text=f"已命名 {named}", icon="CHECKBOX_HLT")
             tabs.prop_enum(state, "view", "UNNAMED", text=f"未命名 {unnamed}", icon="QUESTION")
+            checked = _checked(state)
+            if state.view == "UNNAMED" and unnamed:
+                controls = layout.row(align=True)
+                controls.operator("xpn.check_all", text="全选可分类项").value = True
+                controls.operator("xpn.check_all", text="清空勾选").value = False
             if (named if state.view == "NAMED" else unnamed) > 0:
                 layout.template_list("XPN_UL_Items", state.view, state, "items", state, "index", rows=8, sort_lock=True)
             else:
@@ -316,22 +431,52 @@ class XPN_PT_Names(Panel):
                     layout.label(text="已指定保留原名")
                 else:
                     layout.label(text=item.note, icon="INFO" if item.warn else "NONE")
+                if state.view == "UNNAMED" and not item.segment:
+                    layout.label(text="此骨骼仅支持直接填写目标名", icon="INFO")
             if state.message:
                 layout.label(text=state.message)
             box = layout.box()
             box.prop(state, "prefix", text="类别")
-            if context.mode == "POSE":
-                box.operator("xpn.cloth", text="应用到姿态选中链").from_list = False
-            current = box.row()
-            current.enabled = _active(state)
-            current.operator("xpn.cloth", text="应用到列表当前链").from_list = True
+            if checked:
+                chains = {item.segment for item in checked}
+                existing = sum(item.segment in chains and _group(item) == "NAMED" for item in state.items)
+                if existing:
+                    box.label(text=f"整链更新将包含 {existing} 根已命名骨骼", icon="INFO")
+                text = f"应用到勾选项（{len(checked)} 根 / {len(chains)} 条链）"
+                box.operator("xpn.cloth", text=text, icon="CHECKBOX_HLT").from_checked = True
+            else:
+                current = box.row()
+                current.enabled = _active(state) and bool(state.items[state.index].segment)
+                current.operator("xpn.cloth", text="应用到列表当前链").from_list = True
+                if context.mode == "POSE":
+                    box.operator("xpn.cloth", text="应用到姿态选中链").from_list = False
             layout.operator("xpn.build", icon="DUPLICATE")
         layout.prop(state, "extra")
         if state.extra:
             layout.prop(state, "forward")
 
 
-_CLASSES = (XPN_PG_Item, XPN_PG_State, XPN_UL_Items, XPN_OT_Scan, XPN_OT_Cloth, XPN_OT_Build, XPN_PT_Names)
+_CLASSES = (
+    XPN_PG_Item,
+    XPN_PG_DisplayChange,
+    XPN_PG_State,
+    XPN_UL_Items,
+    XPN_OT_Scan,
+    XPN_OT_Focus,
+    XPN_OT_RestoreDisplay,
+    XPN_OT_CheckAll,
+    XPN_OT_Cloth,
+    XPN_OT_Build,
+    XPN_PT_Names,
+)
+
+
+@persistent
+def _restore_before_save(_filepath: Any) -> None:
+    """Avoid saving temporary visibility changes to the user's original file."""
+    state = bpy.context.window_manager.xpn
+    if state.display_changes:
+        restore_display(state)
 
 
 def register() -> None:
@@ -339,10 +484,13 @@ def register() -> None:
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.WindowManager.xpn = PointerProperty(type=XPN_PG_State, options={"SKIP_SAVE"})
+    bpy.app.handlers.save_pre.append(_restore_before_save)
 
 
 def unregister() -> None:
     """Remove preview data before unregistering property group types."""
+    bpy.app.handlers.save_pre.remove(_restore_before_save)
+    _restore_before_save(None)
     del bpy.types.WindowManager.xpn
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

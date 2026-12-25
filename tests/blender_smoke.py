@@ -90,9 +90,118 @@ def _check_view(view: str, count: int, selected: str = "") -> None:
     if selected:
         assert item.src == selected
     layout = Mock()
-    ui.XPN_UL_Items.draw_item(listing, context, layout, state, item, 0, state, "index")
+    ui.XPN_UL_Items.draw_item(listing, context, layout, state, item, 0, state, "index", state.index)
     icon = "CHECKBOX_HLT" if named else "QUESTION"
-    layout.split.return_value.label.assert_any_call(text=item.src, icon=icon)
+    row = layout.split.return_value if named else layout.row.return_value
+    button = row.row.return_value.operator
+    button.assert_any_call("xpn.focus", text=item.src, icon=icon, translate=False, emboss=False)
+    assert button.return_value.index == state.index
+    if named:
+        button.assert_any_call("xpn.focus", text=item.dest.strip(), translate=False, emboss=False)
+    else:
+        row.row.return_value.prop.assert_called_once_with(item, "checked", text="")
+
+
+def _check_focus(rig: Object) -> None:
+    """Test the source rig in both groups, including a hidden joint behind a mesh."""
+    context = bpy.context
+    state = context.window_manager.xpn
+    indices = {row.src: i for i, row in enumerate(state.items)}
+    arm = rig.data
+    joint = rig.pose.bones["q01_2"]
+    bone = joint.bone
+    owner = joint if hasattr(joint, "hide") else bone
+    initial = {b.name: b.matrix_local.copy() for b in arm.bones}
+    rig.show_in_front = False
+    bone.hide_select = True
+    owner.hide = True
+    if hasattr(arm, "layers"):
+        bone.layers = [i == 31 for i in range(32)]
+    else:
+        previous = list(bone.collections)
+        for collection in previous:
+            collection.unassign(bone)
+        hidden = arm.collections.new("Hidden")
+        hidden.assign(bone)
+        hidden.is_visible = False
+
+    state.view = "UNNAMED"
+    state.items[indices[joint.name]].checked = True
+    assert context.mode == "OBJECT"
+    for name in (joint.name, "頭", "頭", joint.name):
+        assert bpy.ops.xpn.focus(index=indices[name]) == {"FINISHED"}
+        assert context.mode == "POSE" and context.active_object == rig
+        assert context.active_pose_bone == rig.pose.bones[name]
+        assert context.selected_pose_bones == [rig.pose.bones[name]]
+        assert rig.pose.bones[name] in context.visible_pose_bones
+        assert state.index == indices[name] and rig.show_in_front
+        assert state.items[indices[joint.name]].checked
+        assert owner.hide == (name != joint.name)
+        assert bone.hide_select
+    assert bpy.ops.xpn.restore_display() == {"FINISHED"}
+    assert not state.display_changes and not rig.show_in_front and owner.hide
+    assert all(b.matrix_local == initial[b.name] for b in arm.bones)
+    if hasattr(arm, "layers"):
+        assert not arm.layers[31]
+        bone.layers = [i == 0 for i in range(32)]
+    else:
+        assert not hidden.is_visible
+        for collection in previous:
+            collection.assign(bone)
+        arm.collections.remove(hidden)
+    owner.hide = False
+    bone.hide_select = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert bpy.ops.xpn.scan() == {"FINISHED"}
+    assert not any(row.checked for row in state.items)
+    print("PASS original bone focus, repeated clicks, check isolation and temporary visibility restoration")
+
+
+def _check_batch(state: bpy.types.PropertyGroup) -> None:
+    """A checked batch uses whole chains, never the active row as a fallback."""
+    rows = {item.src: item for item in state.items}
+    previous_prefix = state.prefix
+    state.prefix = "cape"
+    state.view = "UNNAMED"
+    assert bpy.ops.xpn.check_all(value=True) == {"FINISHED"}
+    assert {name for name, row in rows.items() if row.checked} == {name for name in rows if name.startswith("q")}
+    assert bpy.ops.xpn.check_all(value=False) == {"FINISHED"}
+    assert not any(row.checked for row in state.items)
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"CANCELLED"}
+    assert all(not row.dest for name, row in rows.items() if name.startswith("q"))
+
+    rows["q04_1"].checked = True
+    rows["q04_1"].dest = "custom ribbon"
+    assert not rows["q04_1"].checked
+    rows["頭"].dest = "custom head"
+    state.view = "UNNAMED"
+    rows["q01_0"].checked = True
+    state.view = "NAMED"
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"CANCELLED"}
+    assert not rows["q01_0"].dest
+
+    state.view = "UNNAMED"
+    state.index = next(i for i, item in enumerate(state.items) if item.src == "q03_0")
+    for name in ("q01_0", "q01_2", "q07_1"):
+        rows[name].checked = True
+    layout = Mock()
+    ui = import_module("xps_bone_names.ui")
+    ui.XPN_PT_Names.draw(SimpleNamespace(layout=layout), bpy.context)
+    button = layout.box.return_value.operator
+    button.assert_called_once_with("xpn.cloth", text="应用到勾选项（3 根 / 2 条链）", icon="CHECKBOX_HLT")
+    assert button.return_value.from_checked is True
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"FINISHED"}
+    assert state.view == "NAMED"
+    assert not any(row.checked for row in state.items)
+    for chain, side in (("q01", "left"), ("q07", "right")):
+        for index, letter in enumerate("abc"):
+            assert rows[f"{chain}_{index}"].dest == f"cape {side} front 1{letter}"
+    assert not rows["q03_0"].dest
+    assert rows["q04_1"].dest == "custom ribbon" and rows["頭"].dest == "custom head"
+    assert sum(bool(row.dest) for row in state.items) == 32
+    state.prefix = previous_prefix
+    assert bpy.ops.xpn.scan() == {"FINISHED"}
+    print("PASS batch selection, empty and hidden batches, paired chains and independent edits")
 
 
 def _run(rig: Object, skirt: Object) -> None:
@@ -113,6 +222,8 @@ def _run(rig: Object, skirt: Object) -> None:
     context.view_layer.objects.active = rig
     skirt.data.materials[0].name = "etc"
     assert bpy.ops.xpn.scan() == {"FINISHED"}
+    _check_focus(rig)
+    _check_batch(state)
     rows = {item.src: item for item in state.items}
     assert not rows["q01_0"].dest
     _check_view("NAMED", 25)
