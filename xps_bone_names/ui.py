@@ -8,10 +8,14 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntPropert
 from bpy.types import Context, Object, Operator, Panel, PropertyGroup, Scene, UILayout, UIList
 
 from xps_bone_names.aliases import ALIASES, key
-from xps_bone_names.planning import Bone, plan
+from xps_bone_names.categories import CATEGORIES, Bone
+from xps_bone_names.planning import plan
 from xps_bone_names.scene import create_copy, extract
 
-GARMENTS = ("skirt", "skirt outer", "skirt inner", "coat", "cape", "ribbon")
+CHAIN_TYPES = [(code, title, code) for code, title in CATEGORIES.items()] + [
+    ("keep", "保留原名", "清除本链的命名建议"),
+    ("auto", "恢复自动判断", "仅撤销本链的手动分类"),
+]
 FORWARD_AXES = [("AUTO", "自动", "")] + [(sign + axis, sign + axis, "骨架局部坐标") for axis in "XYZ" for sign in "+-"]
 
 
@@ -19,7 +23,12 @@ class XPN_PG_Item(PropertyGroup):
     """One preview row. An empty destination retains the source name."""
 
     src: StringProperty()
+    parent: StringProperty()
     dest: StringProperty(name="目标名", description="留空保留原名")
+    suggestion: StringProperty()
+    segment: StringProperty()
+    category: StringProperty()
+    override: StringProperty()
     note: StringProperty()
     warn: BoolProperty()
 
@@ -33,7 +42,7 @@ class XPN_PG_State(PropertyGroup):
     scene_ref: PointerProperty(type=Scene)
     message: StringProperty()
     forward: EnumProperty(name="角色前方", items=FORWARD_AXES)
-    prefix: EnumProperty(name="选中服装", items=[(label, label, "") for label in GARMENTS])
+    prefix: EnumProperty(name="骨链类别", items=CHAIN_TYPES)
     extra: BoolProperty(name="手动指定前方", default=False)
 
 
@@ -70,17 +79,29 @@ def _current(context: Context) -> bool:
     )
 
 
-def _fill(item: XPN_PG_Item, record: Bone, *, manual: bool = False) -> None:
+def _fill(item: XPN_PG_Item, record: Bone) -> None:
     item.src = record["name"]
-    item.dest = record["target"]
+    item.parent = record["parent"]
+    item.segment = record["segment"]
+    item.category = record["category"]
+    item.override = item.category if record["manual"] else ""
     item.note = record["reason"]
     item.warn = record["status"] == "review"
-    if (
-        not manual
-        and item.warn
-        and (not record["chain"] or any(flag in item.note for flag in ("异常", "不一致", "近中轴", "同向")))
-    ):
-        item.dest = ""
+    # Uncertain body aliases (e.g. competing D bones) stay opt-in.
+    item.suggestion = "" if item.warn and not record["chain"] else record["target"]
+    item.dest = item.suggestion
+
+
+def _same_hierarchy(state: XPN_PG_State) -> bool:
+    """A reparent can split a chain without changing any bone names."""
+    bones = state.rig.data.bones
+    if len(state.items) != len(bones):
+        return False
+    for item in state.items:
+        bone = bones.get(item.src)
+        if bone is None or (bone.parent.name if bone.parent else "") != item.parent:
+            return False
+    return True
 
 
 class XPN_OT_Scan(Operator):
@@ -88,7 +109,7 @@ class XPN_OT_Scan(Operator):
 
     bl_idname = "xpn.scan"
     bl_label = "预览骨名"
-    bl_description = "按常用人体骨名和裙摆位置生成建议。重新预览会重置手工修改"
+    bl_description = "按人体别名、挂接位置和整链权重生成建议。重新预览会重置手工修改"
 
     @classmethod
     def poll(cls, context: Context) -> bool:
@@ -115,43 +136,67 @@ class XPN_OT_Scan(Operator):
 
 
 class XPN_OT_Cloth(Operator):
-    """Update just the selected chains while retaining other manual edits."""
+    """Change one or more entire chains, then re-number their peer groups."""
 
     bl_idname = "xpn.cloth"
-    bl_label = "给选中链编号"
-    bl_description = "同时选中该服装左右两侧的完整骨链，按位置分配配对的名称。保留选区外的修改"
+    bl_label = "应用到整链"
+    bl_description = "选一节即可改整链，到分叉处停止。保留其他链的手工改名"
+    from_list: BoolProperty(default=False, options={"SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context: Context) -> bool:
-        """Allow a garment override only in the previewed rig's Pose mode."""
-        return _current(context) and context.active_object.mode == "POSE"
+        return _current(context)
 
     def execute(self, context: Context) -> Set[str]:
-        """Number a complete set of selected garment chains."""
         state = context.window_manager.xpn
-        selected = {bone.name for bone in (context.selected_pose_bones or [])}
-        if not selected:
-            self.report({"WARNING"}, "请在姿态模式选中整组服装骨链")
+        if not _same_hierarchy(state):
+            self.report({"ERROR"}, "骨架层级已更改，请重新预览")
             return {"CANCELLED"}
-        records = extract(context.active_object, context.scene)
         items = {item.src: item for item in state.items}
-        if set(items) != {row["name"] for row in records}:
-            self.report({"ERROR"}, "骨架已更改，请重新预览")
+        if self.from_list or context.mode != "POSE":
+            if not 0 <= state.index < len(state.items):
+                return {"CANCELLED"}
+            selected = {state.items[state.index].src}
+        else:
+            selected = {bone.name for bone in (context.selected_pose_bones or [])}
+        roots = {items[name].segment for name in selected if name in items and items[name].segment}
+        if not roots:
+            self.report({"WARNING"}, "请选择一节附件骨，人体骨和传动骨不参与整链改类")
             return {"CANCELLED"}
 
-        # A manually assigned body alias can supply a missing reference point.
+        records = extract(context.active_object, context.scene)
+
+        # Keep previous chain choices. Never promote an automatic guess to a body alias.
+        overrides = {item.segment: item.override for item in state.items if item.override and item.segment not in roots}
+        if state.prefix != "auto":
+            overrides.update(dict.fromkeys(roots, state.prefix))
         for row in records:
-            alias = items[row["name"]].dest.strip()
-            if key(alias) in ALIASES and row["name"] not in selected and not row["jp"]:
+            item = items[row["name"]]
+            alias = item.dest.strip()
+            if item.segment not in roots and alias != item.suggestion and key(alias) in ALIASES and not row["jp"]:
                 row["jp"] = alias
-        result = plan(records, selected, state.forward if state.extra else "AUTO", state.prefix)
-        updates = [row for row in result["bones"] if row["name"] in selected and row["chain"]]
-        for row in updates:
-            _fill(items[row["name"]], row, manual=True)
-        warnings = " / ".join(result["summary"]["warnings"])
-        state.message = warnings or f"已命名 {len(updates)}/{len(selected)} 根选中骨"
-        if updates:
-            state.index = next(i for i, item in enumerate(state.items) if item.src in selected)
+        try:
+            result = plan(records, forward=state.forward if state.extra else "AUTO", overrides=overrides)
+        except (ValueError, RuntimeError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+
+        updated = 0
+        for row in result["bones"]:
+            item = items[row["name"]]
+            changed = item.segment in roots
+            edit = item.dest if not changed and item.dest != item.suggestion else None
+            _fill(item, row)
+            if edit is not None:
+                item.dest = edit
+            if changed and item.dest:
+                updated += 1
+        state.index = next(
+            (i for i, item in enumerate(state.items) if item.src in selected and item.segment in roots), state.index
+        )
+        state.message = f"已更新 {len(roots)} 条链，建议改名 {updated} 根"
+        if result["summary"]["warnings"]:
+            state.message += " / " + " / ".join(result["summary"]["warnings"])
         return {"FINISHED"}
 
 
@@ -171,6 +216,9 @@ class XPN_OT_Build(Operator):
     def execute(self, context: Context) -> Set[str]:
         """Select the new export objects on success."""
         state = context.window_manager.xpn
+        if not _same_hierarchy(state):
+            self.report({"ERROR"}, "骨架层级已更改，请重新预览")
+            return {"CANCELLED"}
         rig = context.active_object
         changes = {item.src: " ".join(item.dest.split()).lower() or item.src for item in state.items}
         try:
@@ -209,15 +257,17 @@ class XPN_PT_Names(Panel):
             if 0 <= state.index < len(state.items):
                 item = state.items[state.index]
                 layout.prop(item, "dest")
+                category = CATEGORIES.get(item.category, "")
+                if category:
+                    layout.label(text=("手动分类  " if item.override else "自动分类  ") + category)
                 layout.label(text=item.note)
             if state.message:
                 layout.label(text=state.message)
+            box = layout.box()
+            box.prop(state, "prefix", text="类别")
             if context.mode == "POSE":
-                row = layout.row(align=True)
-                row.prop(state, "prefix", text="")
-                row.operator("xpn.cloth")
-            else:
-                layout.label(text="姿态模式可手选服装链")
+                box.operator("xpn.cloth", text="应用到姿态选中链").from_list = False
+            box.operator("xpn.cloth", text="应用到列表当前链").from_list = True
             layout.operator("xpn.build", icon="DUPLICATE")
         layout.prop(state, "extra")
         if state.extra:

@@ -88,6 +88,28 @@ def _run(rig: Object, skirt: Object) -> None:
     # Blender 5.0 moved selection state from Bone to PoseBone.
     bones = rig.pose.bones if bpy.app.version >= (5, 0, 0) else rig.data.bones
     for bone in bones:
+        bone.select = bone.name == "q04_1"
+    state.prefix = "tail"
+    assert bpy.ops.xpn.cloth() == {"FINISHED"}
+    assert [rows[f"q04_{n}"].dest for n in range(3)] == ["tail 1a", "tail 1b", "tail 1c"]
+    assert not rows["q03_1"].dest and not rows["q05_1"].dest
+
+    def apply_from_list(name: str, category: str) -> None:
+        state.index = next(i for i, item in enumerate(state.items) if item.src == name)
+        state.prefix = category
+        assert bpy.ops.xpn.cloth(from_list=True) == {"FINISHED"}
+
+    apply_from_list("q01_2", "arm ribbon")
+    assert rows["q01_0"].dest == "arm left ribbon 1a"
+    assert rows["q04_1"].dest == "tail 1b"
+    apply_from_list("q04_0", "keep")
+    assert not rows["q04_1"].dest and rows["q04_1"].override == "keep"
+    apply_from_list("q01_1", "auto")
+    assert not rows["q01_0"].dest and not rows["q01_0"].override
+    assert rows["頭"].dest == "test head"
+    print("PASS single-bone classification, list override, keep, reset and independent edits")
+
+    for bone in bones:
         bone.select = bone.name.startswith("q")
     state.prefix = "coat"
     assert bpy.ops.xpn.cloth() == {"FINISHED"}
@@ -110,6 +132,24 @@ def _run(rig: Object, skirt: Object) -> None:
         assert result == {"CANCELLED"}
     assert len(bpy.data.scenes) == scene_count and context.scene == scene
     print("PASS rejected duplicate names without creating a scene")
+
+    assert bpy.ops.xpn.scan() == {"FINISHED"}
+    state.index = next(i for i, item in enumerate(state.items) if item.src == "q01_1")
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit_bones = rig.data.edit_bones
+    edit_bones["q01_1"].use_connect = False
+    edit_bones["q01_1"].parent = edit_bones["下半身"]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print("Checking a stale preview. Two hierarchy errors are expected.", flush=True)
+    for operator in (bpy.ops.xpn.cloth, bpy.ops.xpn.build):
+        try:
+            result = operator()
+        except RuntimeError as error:
+            assert "层级" in str(error), str(error)
+        else:
+            assert result == {"CANCELLED"}
+    assert len(bpy.data.scenes) == scene_count and context.scene == scene
+    print("PASS rejected stale preview after reparenting")
 
 
 def main() -> None:

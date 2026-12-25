@@ -5,23 +5,22 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Set
+from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple, Sequence
 
 from xps_bone_names.aliases import ALIASES, key
+from xps_bone_names.categories import PANELS, UNCLASSIFIED, Bones, Segment, classify
+from xps_bone_names.categories import Bone as Bone
 
-SKIRT = re.compile(r"スカート|裙|skirt", re.IGNORECASE)
 SPECIAL = re.compile(r"捩|ねじ|捻|twist|^[左右](?:足|ひざ|膝|足首)d$|ik|補助|辅助|cancel|キャンセル|足先ex")
 LEG_DRIVER = re.compile(r"^[左右](?:足|ひざ|膝|足首)d$")
-UNCLASSIFIED = "未分类"
+
 MIN_RADIUS = 0.035  # All distances are normalized by hip-to-neck height.
 ZONE_LIMITS = (60, 120)
 CENTER_ANGLE = 7
 
 Vector = Sequence[float]
-Bone = Dict[str, Any]
-Bones = Dict[str, Bone]
 
 if TYPE_CHECKING:
     # Blender 2.80 ships Python 3.7, which has no typing.TypedDict.
@@ -40,6 +39,7 @@ class _Frame(NamedTuple):
     front: Vector
     up: Vector
     height: float
+    front_known: bool = True
 
 
 @dataclass
@@ -49,6 +49,8 @@ class _Chain:
     radius: float
     height: float
     notes: list[str]
+    accessory_side: str = ""
+    blocked: bool = False
 
     @property
     def zone(self) -> str:
@@ -59,6 +61,8 @@ class _Chain:
 
     @property
     def side(self) -> str:
+        if self.accessory_side:
+            return self.accessory_side
         angle = abs(self.angle)
         if min(angle, 180 - angle) < CENTER_ANGLE:
             return "center"
@@ -151,7 +155,8 @@ def _frame(known: Bones, forward: str) -> _Frame:
 
     cues = [_unit(vector) for vector in offsets if _length(vector) > height * 0.015]
     if not cues or any(_dot(cue, cues[0]) < 0 for cue in cues):
-        raise ValueError("脚尖与眼部朝向缺失或冲突，请指定骨架局部前方")
+        # Lateral pairing is still valid. Never guess a panel zone without a front cue.
+        return _Frame(center, lateral, (0, 0, 0), up, height, False)
     return _Frame(center, lateral, _unit(_mean(cues)), up, height)
 
 
@@ -186,40 +191,13 @@ def _body_matches(rows: Bones) -> Bones:
     return known
 
 
-def _is_skirt(row: Bone) -> bool:
-    labels = (row["name"], row.get("jp", ""), row.get("en", ""))
-    if any(SKIRT.search(label) for label in labels):
-        return True
-    weights: dict[str, float] = row.get("materials", {})
-    skirt_weight = sum(weight for name, weight in weights.items() if SKIRT.search(name))
-    return skirt_weight / max(sum(weights.values()), 1e-8) >= 0.65
-
-
-def _chains(cloth: Bones) -> Iterator[list[Bone]]:
-    """Split branches at common hubs without assigning the hub to either chain."""
-    children: dict[str, list[str]] = defaultdict(list)
-    for name, row in cloth.items():
-        children[row["parent"]].append(name)
-    roots = sorted(name for name, row in cloth.items() if row["parent"] not in cloth)
-    for name in roots:
-        chain = [cloth[name]]
-        while len(children[name]) == 1:
-            name = children[name][0]
-            chain.append(cloth[name])
-        if children[name]:
-            for row in chain:
-                row["reason"] = "分叉或公共父骨，复核"
-            roots.extend(sorted(children[name]))
-        else:
-            yield chain
-
-
 def _locate(bones: list[Bone], frame: _Frame, prefix: str) -> _Chain | None:
     """Assign a direction once per chain, even if its lower segments cross zones."""
     pivot = _subtract(_mean([bone["head"] for bone in bones[:2]]), frame.center)
     x, y = _dot(pivot, frame.left), _dot(pivot, frame.front)
     radius = math.hypot(x, y) / frame.height
     notes = []
+    blocked = False
     centroids = [bone["centroid"] for bone in bones[:2] if bone.get("centroid") is not None]
     if centroids:
         offset = _subtract(_mean(centroids), frame.center)
@@ -228,10 +206,12 @@ def _locate(bones: list[Bone], frame: _Frame, prefix: str) -> _Chain | None:
         if radius < MIN_RADIUS:
             x, y = wx, wy
             radius = weighted_radius / frame.height
+            blocked = True
             notes.append("近中轴，改用权重中心")
         elif (
             weighted_radius > MIN_RADIUS * frame.height and x * wx + y * wy < 0.87 * math.hypot(x, y) * weighted_radius
         ):
+            blocked = True
             notes.append("权重与骨位方向不一致")
     if radius < MIN_RADIUS:
         for bone in bones:
@@ -247,13 +227,14 @@ def _locate(bones: list[Bone], frame: _Frame, prefix: str) -> _Chain | None:
         notes.append("非下垂链")
     height = _dot(pivot, frame.up) / frame.height
     if prefix.startswith("skirt") and not -0.55 <= height <= 0.5:
+        blocked = True
         notes.append("根部高度异常")
-    return _Chain(bones, angle, radius, height, notes)
+    return _Chain(bones, angle, radius, height, notes, blocked=blocked)
 
 
 def _match_cost(left: _Chain, right: _Chain) -> float:
     angle = abs(abs(left.angle) - abs(right.angle))
-    radius = abs(left.radius - right.radius) / max(left.radius, right.radius)
+    radius = abs(left.radius - right.radius) / max(left.radius, right.radius, 1e-8)
     height = abs(left.height - right.height)
     if angle >= 16 or radius >= 0.45 or height >= 0.20:
         return math.inf
@@ -304,7 +285,14 @@ def _name_pair(pair: list[_Chain], number: int, prefix: str) -> None:
             notes.append("无可靠镜像")
         if len(pair) == 2 and len(pair[0].bones) != len(pair[1].bones):
             notes.append("两侧节数不同")
-        base = f"{prefix} {chain.side} {chain.zone} {number}"
+        if prefix in PANELS:
+            base = f"{prefix} {chain.side} {chain.zone} {number}"
+        elif prefix == "tail":
+            base = f"tail {number}"
+        elif prefix == "arm ribbon":
+            base = f"arm {chain.side} ribbon {number}"
+        else:
+            base = f"{prefix} {chain.side} {number}"
         for depth, bone in enumerate(chain.bones, 1):
             issues = notes if bone.get("weight") else [*notes, "无直接权重"]
             bone.update(
@@ -312,29 +300,116 @@ def _name_pair(pair: list[_Chain], number: int, prefix: str) -> None:
                 chain=base,
                 depth=depth,
                 angle=round(chain.angle, 2),
-                status="review" if issues else "candidate",
+                status="review" if issues or "复核" in bone["reason"] else "candidate",
                 reason=" / ".join([bone["reason"], *issues]),
             )
 
 
-def _name_cloth(cloth: Bones, frame: _Frame, prefix: str) -> None:
-    groups: dict[str, dict[str, list[_Chain]]] = defaultdict(lambda: defaultdict(list))
-    for bones in _chains(cloth):
-        chain = _locate(bones, frame, prefix)
-        if chain:
-            groups[chain.zone][chain.side].append(chain)
+def _accessory(segment: Segment, frame: _Frame | None) -> _Chain:
+    """Use lateral displacement, not a pelvic angular zone, for attachments near the midline."""
+    bones = segment.bones
+    if frame is None:
+        # A tail does not need a front direction. Use explicit side labels for other attachments.
+        labels = [text.casefold() for text in (bones[0]["name"], bones[0].get("jp", ""))]
+        side = "center"
+        for label in labels:
+            if label.startswith(("左", "left")) or label.endswith((".l", "_l", "left")):
+                side = "left"
+            if label.startswith(("右", "right")) or label.endswith((".r", "_r", "right")):
+                side = "right"
+        return _Chain(bones, 0, 1, 0, ["缺少坐标系，复核方向"], "center" if segment.category == "tail" else side)
+    start = _mean([row["head"] for row in bones[:2]])
+    pivot = _scale(_subtract(start, frame.center), 1 / frame.height)
+    x, y = _dot(pivot, frame.left), _dot(pivot, frame.front)
+    side = "center"
+    if segment.category != "tail":
+        if abs(x) < 0.009:
+            average = _mean([row["head"] for row in bones])
+            x = _dot(_subtract(average, frame.center), frame.left) / frame.height
+        if abs(x) >= 0.009:
+            side = "left" if x > 0 else "right"
+    angle = math.degrees(math.atan2(x, y))
+    return _Chain(bones, angle, math.hypot(x, y), _dot(pivot, frame.up), [], side)
 
-    for sides in groups.values():
+
+def _trailing_tail(segment: Segment, frame: _Frame) -> bool:
+    """Recover a strongly trailing midline chain when material names were lost."""
+    if segment.manual or segment.region != "hips" or len(segment.bones) < 6:
+        return False
+    if segment.category not in ("", "skirt") or segment.bones[0]["reason"] == "裙摆材质":
+        return False
+    points = [_scale(_subtract(row["head"], frame.center), 1 / frame.height) for row in segment.bones]
+    start = points[0]
+    offsets = [-_dot(point, frame.front) for point in points]
+    # Require a near-horizontal departure, then sustained motion away from the back.
+    return (
+        abs(_dot(start, frame.left)) < 0.06
+        and abs(_dot(start, frame.up)) < 0.35
+        and offsets[0] > 0.04
+        and offsets[2] - offsets[0] > abs(_dot(_subtract(points[2], start), frame.up))
+        and offsets[-1] - offsets[0] > 0.35
+        and max(abs(_dot(point, frame.left)) for point in points) < 0.18
+    )
+
+
+def _name_segments(segments: list[Segment], frame: _Frame | None) -> None:
+    """Reserve numbering slots only for surviving candidates in the same class and zone."""
+    groups: dict[tuple[str, str], dict[str, list[_Chain]]] = defaultdict(lambda: defaultdict(list))
+    for segment in segments:
+        kind = segment.category
+        if frame and frame.front_known and _trailing_tail(segment, frame):
+            kind = "tail"
+            for bone in segment.bones:
+                bone.update(category=kind, reason="腰后中轴长链向后延伸，复核")
+        if not kind:
+            continue
+        if kind in PANELS:
+            if frame is None or not frame.front_known:
+                continue
+            chain = _locate(segment.bones, frame, kind)
+            if chain is None:
+                continue
+            if not segment.manual and chain.blocked:
+                for bone in chain.bones:
+                    bone["reason"] = " / ".join(chain.notes)
+                continue
+            groups[kind, chain.zone][chain.side].append(chain)
+        else:
+            accessory = _accessory(segment, frame)
+            groups[kind, ""][accessory.side].append(accessory)
+
+    for (kind, _zone), sides in groups.items():
         for bucket in sides.values():
+            if kind not in PANELS:
+                # Long streamers precede short ties. Quantization stabilizes mirror order.
+                bucket.sort(
+                    key=lambda c: (
+                        -len(c.bones),
+                        -round(c.height, 4),
+                        round(c.radius, 4),
+                        round(abs(c.angle), 2),
+                        c.bones[0]["name"],
+                    )
+                )
+                continue
             bucket.sort(key=lambda item: (abs(item.angle), item.radius, item.bones[0]["name"]))
             for first, second in zip(bucket, bucket[1:]):
                 if abs(abs(first.angle) - abs(second.angle)) < 3:
+                    first.blocked = second.blocked = True
                     first.notes.append("同向多链，检查层次")
                     second.notes.append("同向多链，检查层次")
+            keep = []
+            for panel in bucket:
+                if panel.blocked and not panel.bones[0]["manual"]:
+                    for bone in panel.bones:
+                        bone["reason"] = "同向多链，检查层次"
+                else:
+                    keep.append(panel)
+            bucket[:] = keep
         for number, pair in enumerate(_align(sides["left"], sides["right"]), 1):
-            _name_pair(pair, number, prefix)
+            _name_pair(pair, number, kind)
         for number, center in enumerate(sides["center"], 1):
-            _name_pair([center], number, prefix)
+            _name_pair([center], number, kind)
 
 
 def _resolve_targets(rows: Bones) -> int:
@@ -359,14 +434,16 @@ def plan(
     selected: Set[str] | None = None,
     forward: str = "AUTO",
     prefix: str = "skirt",
+    overrides: Mapping[str, str] | None = None,
 ) -> NamingPlan:
     """Generate editable XPS names without modifying the input records.
 
     Args:
         records: Bones with unique source names, rest positions and parent names.
-        selected: Explicit garment bones. None enables automatic skirt detection.
+        selected: Each selected bone designates its entire linear chain.
         forward: AUTO or a signed armature-local axis such as -Y.
-        prefix: Garment name for this batch of chains.
+        prefix: Category to apply to selected chains.
+        overrides: Per-chain category overrides keyed by any member, including "keep".
 
     Returns:
         Summary and per-bone proposals. Ambiguous rows include a review reason.
@@ -380,35 +457,39 @@ def plan(
             "mirror": "",
             "angle": None,
             "chain": "",
+            "segment": "",
+            "category": "",
+            "manual": False,
             "depth": None,
         }
         for record in records
     }
     known = _body_matches(rows)
-    cloth = {}
-    for name, row in rows.items():
-        if row["reason"] != UNCLASSIFIED:
-            continue
-        include = name in selected if selected is not None else _is_skirt(row)
-        if include:
-            cloth[name] = row
-            row["reason"] = "选中" if selected is not None else "裙名或材质"
-
+    choices = dict(overrides or {})
+    if selected:
+        choices.update(dict.fromkeys(selected, prefix))
+    segments = classify(rows, choices)
     warnings: list[str] = []
-    summary: dict[str, Any] = {"schema": 1, "forward_setting": forward, "prefix": prefix, "warnings": warnings}
-    if not cloth:
-        warnings.append("选区内没有可处理的服装骨" if selected is not None else "未检测到裙摆，可手选完整骨链")
-    else:
+    summary: dict[str, Any] = {"schema": 2, "forward_setting": forward, "prefix": prefix, "warnings": warnings}
+    if segments:
+        frame = None
         try:
             frame = _frame(known, forward)
         except ValueError as error:
             warnings.append(str(error))
-            for row in cloth.values():
-                row["reason"] = str(error)
         else:
             summary["frame"] = {"center": frame.center, "left": frame.left, "front": frame.front, "up": frame.up}
-            _name_cloth(cloth, frame, prefix)
-
+            if not frame.front_known and any(s.category in PANELS for s in segments):
+                warnings.append("脚尖与眼部朝向缺失或冲突，请指定骨架局部前方")
+        if warnings:
+            for segment in segments:
+                if segment.category in PANELS:
+                    for bone in segment.bones:
+                        bone["reason"] = warnings[0]
+        _name_segments(segments, frame)
+    else:
+        warnings.append("未识别附件，可在姿态模式选一节指定整链类别")
     proposed = _resolve_targets(rows)
+    summary["categories"] = dict(Counter(row["category"] for row in rows.values() if row["chain"] and row["target"]))
     summary.update(total=len(rows), proposed=proposed, review=sum(row["status"] == "review" for row in rows.values()))
     return {"summary": summary, "bones": list(rows.values())}

@@ -3,7 +3,7 @@
 bl_info = {
     "name": "MMD → XPS | Bone Names",
     "author": "OpenAI",
-    "version": (0, 2, 2),
+    "version": (0, 3, 0),
     "blender": (2, 80, 0),
     "location": "3D View > N > XPS Names",
     "description": "Rename bones and vertex groups in an independent export scene.",
