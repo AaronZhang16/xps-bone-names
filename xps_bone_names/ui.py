@@ -13,7 +13,8 @@ from xps_bone_names.aliases import ALIASES, key
 from xps_bone_names.categories import CATEGORIES, Bone, custom_category
 from xps_bone_names.focus import focus_bone, restore_display
 from xps_bone_names.planning import plan
-from xps_bone_names.scene import create_copy, extract
+from xps_bone_names.scene import absolute_path, create_copy, extract, model_directory
+from xps_bone_names.text_map import read_pair
 
 CHAIN_TYPES = [(code, title, code) for code, title in CATEGORIES.items()] + [
     ("custom", "自定义", "输入类别名，自动添加方向、链编号和节序号"),
@@ -58,6 +59,7 @@ def _follow_selection(state: Any, context: Context) -> None:
 
 def _target_changed(item: Any, context: Context) -> None:
     state = item.id_data.xpn
+    item.from_txt = False
     if item.checked and not _checkable(item):
         item.checked = False
     if 0 <= state.index < len(state.items) and item == state.items[state.index]:
@@ -70,6 +72,7 @@ class XPN_PG_Item(PropertyGroup):
     src: StringProperty()
     parent: StringProperty()
     dest: StringProperty(name="目标名", description="留空保留原名", update=_target_changed)
+    from_txt: BoolProperty()
     suggestion: StringProperty()
     segment: StringProperty()
     category: StringProperty()
@@ -112,6 +115,10 @@ class XPN_PG_State(PropertyGroup):
     prefix: EnumProperty(name="骨链类别", items=CHAIN_TYPES)
     custom_prefix: StringProperty(name="自定义类别", description="只填类别名，例如 aura flare，方向和编号由插件生成")
     extra: BoolProperty(name="手动指定前方", default=False)
+    output_dir: StringProperty(name="模型原目录", subtype="DIR_PATH", description="生成副本时在此写入两份 TXT")
+    show_txt: BoolProperty(name="从 TXT 导入骨名")
+    before_path: StringProperty(name="转换前", subtype="FILE_PATH", description="每行一个原骨名")
+    after_path: StringProperty(name="转换后", subtype="FILE_PATH", description="每行一个对应的新骨名")
 
 
 class XPN_UL_Items(UIList):
@@ -176,7 +183,9 @@ def _suggestion(record: Bone) -> str:
     return "" if record["status"] == "review" and not record["chain"] else record["target"]
 
 
-def _export_name(source: str, dest: str) -> str:
+def _export_name(source: str, dest: str, from_txt: bool = False) -> str:
+    if from_txt:
+        return dest or source
     return " ".join(dest.split()).lower() or source
 
 
@@ -227,6 +236,9 @@ class XPN_OT_Scan(Operator):
             return {"CANCELLED"}
         drag.clear()
         restore_display(state)
+        if state.rig != rig or state.scene_ref != context.scene:
+            state.output_dir = model_directory(rig, context.scene)
+            state.before_path = state.after_path = ""
         state.rig = rig
         state.scene_ref = context.scene
         state.items.clear()
@@ -235,6 +247,44 @@ class XPN_OT_Scan(Operator):
         for row in sorted(result["bones"], key=lambda r: (not bool(r["chain"]), r["target"] or "~", r["name"])):
             _fill(state.items.add(), row, _suggestion(row))
         state.index = next((i for i, item in enumerate(state.items) if _group(item) == "NAMED"), 0)
+        return {"FINISHED"}
+
+
+class XPN_OT_LoadTxt(Operator):
+    """Replace the preview only after the complete mapping has passed validation."""
+
+    bl_idname = "xpn.load_txt"
+    bl_label = "导入 TXT 到预览"
+    bl_description = "按行配对并核对全部原骨名，成功后替换当前预览和手工修改，保留原模型"
+
+    @classmethod
+    def poll(cls, context: Context) -> bool:
+        return _current(context)
+
+    def execute(self, context: Context) -> Set[str]:
+        state = context.window_manager.xpn
+        try:
+            if not state.before_path or not state.after_path:
+                raise ValueError("请选择转换前和转换后两份 TXT 文件")
+            changes = read_pair(
+                absolute_path(state.before_path), absolute_path(state.after_path), state.rig.data.bones.keys()
+            )
+            if not _same_hierarchy(state):
+                raise ValueError("骨架层级已更改，请重新预览")
+        except (OSError, ValueError) as error:
+            self.report({"ERROR"}, f"未导入 TXT  {error}")
+            return {"CANCELLED"}
+
+        drag.stop()
+        state.index = -1
+        for item in state.items:
+            item.checked = False
+            item.override = ""
+            target = changes[item.src]
+            item.dest = target if target != item.src else ""
+            item.from_txt = True
+        state.index = next((i for i, item in enumerate(state.items) if _group(item) == "NAMED"), 0)
+        state.message = f"已导入 TXT，共 {len(changes)} 根骨骼"
         return {"FINISHED"}
 
 
@@ -352,7 +402,13 @@ class XPN_OT_Cloth(Operator):
         for row in records:
             item = items[row["name"]]
             alias = item.dest.strip()
-            if item.segment not in roots and alias != item.suggestion and key(alias) in ALIASES and not row["jp"]:
+            if (
+                not item.from_txt
+                and item.segment not in roots
+                and alias != item.suggestion
+                and key(alias) in ALIASES
+                and not row["jp"]
+            ):
                 row["jp"] = alias
         try:
             result = plan(records, forward=state.forward if state.extra else "AUTO", overrides=overrides)
@@ -370,16 +426,17 @@ class XPN_OT_Cloth(Operator):
             if changed and row["manual"] and row["chain"] and not row["target"]:
                 self.report({"WARNING"}, row["reason"])
                 return {"CANCELLED"}
-            keep_edit = not changed and item.dest != item.suggestion
+            keep_edit = not changed and (item.from_txt or item.dest != item.suggestion)
             dest = item.dest if keep_edit else _suggestion(row)
-            name = _export_name(item.src, dest).casefold()
-            if name != _export_name(item.src, item.dest).casefold():
+            name = _export_name(item.src, dest, item.from_txt and not changed).casefold()
+            if name != _export_name(item.src, item.dest, item.from_txt).casefold():
                 renamed.add(name)
             if name in seen and name in renamed:
                 self.report({"WARNING"}, "目标名重复，请修改类别或已有目标名  " + name)
                 return {"CANCELLED"}
             seen.add(name)
-            updates.append((item, row, dest, changed))
+            if changed or not item.from_txt:
+                updates.append((item, row, dest, changed))
 
         for item, row, dest, changed in updates:
             _fill(item, row, dest)
@@ -402,25 +459,42 @@ class XPN_OT_Build(Operator):
 
     bl_idname = "xpn.build"
     bl_label = "生成导出副本"
-    bl_description = "在新场景复制静止骨架和绑定网格，写入预览名称并同步顶点组，原场景保留"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_description = "在新场景复制骨架和网格，改名并同步顶点组，将转换前后的两份 TXT 写入模型原目录"
+    bl_options = {"UNDO"}
+    directory: StringProperty(name="模型原目录", subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
+    filter_folder: BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context: Context) -> bool:
         """Only use a preview belonging to the current scene and rig."""
         return _current(context)
 
+    def invoke(self, context: Context, event: Any) -> Set[str]:
+        if context.window_manager.xpn.output_dir:
+            return self.execute(context)
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
     def execute(self, context: Context) -> Set[str]:
         """Select the new export objects on success."""
         state = context.window_manager.xpn
-        if not _same_hierarchy(state):
+        if not _current(context) or not _same_hierarchy(state):
             self.report({"ERROR"}, "骨架层级已更改，请重新预览")
             return {"CANCELLED"}
         rig = context.active_object
-        changes = {item.src: _export_name(item.src, item.dest) for item in state.items}
-        restore_display(state)
+        changes = {item.src: _export_name(item.src, item.dest, item.from_txt) for item in state.items}
         try:
-            output = create_copy(context.scene, rig, changes)
+            if not (self.directory or state.output_dir):
+                raise ValueError("请选择模型原目录，用于保存两份 TXT")
+            directory = absolute_path(self.directory or state.output_dir)
+            if not directory.is_dir():
+                raise ValueError(f"找不到模型原目录，请重新选择  {directory}")
+            state.output_dir = str(directory)
+            restore_display(state)
+            output, before, after = create_copy(context.scene, rig, changes, directory)
+        except OSError as error:
+            self.report({"ERROR"}, f"无法写入 TXT，请检查目录和写入权限  {error}")
+            return {"CANCELLED"}
         except (ValueError, RuntimeError, KeyError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -428,7 +502,9 @@ class XPN_OT_Build(Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         context.window.scene = output
         count = sum(old != new for old, new in changes.items())
-        self.report({"INFO"}, f"副本中已改名 {count} 根，请使用 XPS 导出器导出所选对象")
+        self.report(
+            {"INFO"}, f"副本中已改名 {count} 根，已保存 {before.name} 和 {after.name}。请用 XPS 导出器导出所选对象"
+        )
         return {"FINISHED"}
 
 
@@ -470,16 +546,19 @@ class XPN_PT_Names(Panel):
                 item = state.items[state.index]
                 layout.prop(item, "dest")
                 category = CATEGORIES.get(item.category, "")
-                if category:
+                if item.from_txt:
+                    layout.label(text="TXT 指定目标名" if item.dest else "TXT 保留原名")
+                elif category:
                     layout.label(text=("手动分类  " if item.override else "自动分类  ") + category)
                 elif item.override and item.override != "keep":
                     layout.label(text="自定义分类  " + item.category)
-                if item.dest != item.suggestion:
-                    layout.label(text="手动输入目标名" if item.dest.strip() else "已清空目标名，保留原名")
-                elif item.override == "keep":
-                    layout.label(text="已指定保留原名")
-                else:
-                    layout.label(text=item.note, icon="INFO" if item.warn else "NONE")
+                if not item.from_txt:
+                    if item.dest != item.suggestion:
+                        layout.label(text="手动输入目标名" if item.dest.strip() else "已清空目标名，保留原名")
+                    elif item.override == "keep":
+                        layout.label(text="已指定保留原名")
+                    else:
+                        layout.label(text=item.note, icon="INFO" if item.warn else "NONE")
                 if state.view == "UNNAMED" and not item.segment:
                     layout.label(text="此骨骼仅支持直接填写目标名", icon="INFO")
             if state.message:
@@ -502,6 +581,16 @@ class XPN_PT_Names(Panel):
                 current.operator("xpn.cloth", text="应用到列表当前链").from_list = True
                 if context.mode == "POSE":
                     box.operator("xpn.cloth", text="应用到姿态选中链").from_list = False
+            box = layout.box()
+            box.prop(state, "show_txt", icon="TRIA_DOWN" if state.show_txt else "TRIA_RIGHT", emboss=False)
+            if state.show_txt:
+                box.prop(state, "before_path")
+                box.prop(state, "after_path")
+                box.label(text="导入成功会替换当前预览", icon="INFO")
+                box.operator("xpn.load_txt", icon="IMPORT")
+            layout.prop(state, "output_dir")
+            if not state.output_dir:
+                layout.label(text="生成副本时请选择模型原目录", icon="INFO")
             layout.operator("xpn.build", icon="DUPLICATE")
         layout.prop(state, "extra")
         if state.extra:
@@ -515,6 +604,7 @@ _CLASSES = (
     XPN_UL_Items,
     drag.XPN_OT_DragTick,
     XPN_OT_Scan,
+    XPN_OT_LoadTxt,
     XPN_OT_Focus,
     XPN_OT_RestoreDisplay,
     XPN_OT_CheckAll,

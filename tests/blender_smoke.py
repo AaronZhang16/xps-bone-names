@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from importlib import import_module
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -326,11 +327,104 @@ def _check_categories(rig: Object, skirt: Object) -> None:
     print("PASS wings, custom input, rejected values, independent chains, reset and export groups")
 
 
+def _reject(operator, message: str) -> None:
+    try:
+        result = operator()
+    except RuntimeError as error:
+        # Some versions surface operator ERROR reports as Python exceptions.
+        assert message in str(error), str(error)
+    else:
+        assert result == {"CANCELLED"}
+
+
+def _check_txt(rig: Object, folder: Path) -> None:
+    """Exercise complete preview replacement, failures and copy-only renaming."""
+    context = bpy.context
+    scene = context.scene
+    state = context.window_manager.xpn
+    names = rig.data.bones.keys()
+    before = folder / (rig.name + "_before.txt")
+    after = folder / (rig.name + "_after.txt")
+    assert before.read_text(encoding="utf-8").splitlines() == names
+    assert len(after.read_text(encoding="utf-8").splitlines()) == len(names)
+    state.before_path, state.after_path = str(before), str(after)
+    assert bpy.ops.xpn.load_txt() == {"FINISHED"}
+    rows = {item.src: item for item in state.items}
+    assert [rows[name].dest or name for name in names] == after.read_text(encoding="utf-8").splitlines()
+    rows["頭"].dest = "keep this edit"
+    original = after.read_bytes()
+    state.before_path, state.after_path = str(folder / "old.txt"), str(folder / "new.txt")
+    old, new = Path(state.before_path), Path(state.after_path)
+    old.write_bytes(before.read_bytes())
+    new.write_text("just one name\n", encoding="utf-8")
+    _reject(bpy.ops.xpn.load_txt, "数量不一致")
+    old.write_text("just one bone\n", encoding="utf-8")
+    _reject(bpy.ops.xpn.load_txt, "数量不一致")
+    old.write_bytes(before.read_bytes())
+    new.write_text("duplicate\n" * len(names), encoding="utf-8")
+    _reject(bpy.ops.xpn.load_txt, "目标名重复")
+    assert rows["頭"].dest == "keep this edit"
+
+    # Both files may be reordered together. Swaps must work regardless of Blender's collection order.
+    targets = dict(zip(names, names))
+    targets.update({"q01_0": "q02_0", "q02_0": "q01_0", "q03_1": "Ribbon  LEFT 1B"})
+    old.write_bytes("\r\n".join(reversed(names)).encode("utf-8-sig"))
+    new.write_bytes("\r\n".join(targets[name] for name in reversed(names)).encode("utf-8-sig"))
+    assert bpy.ops.xpn.load_txt() == {"FINISHED"}
+    _check_view("NAMED", 3)
+    assert not rows["頭"].dest and rows["q03_1"].dest == targets["q03_1"]
+    state.index = next(i for i, item in enumerate(state.items) if item.src == "q04_1")
+    state.prefix = "tail"
+    assert bpy.ops.xpn.cloth(from_list=True) == {"FINISHED"}
+    for i, letter in enumerate("abc"):
+        targets[f"q04_{i}"] = "tail 1" + letter
+    rows["頭"].dest = "Manual Head"
+    targets["頭"] = "manual head"
+
+    scene_count = len(bpy.data.scenes)
+    with patch("xps_bone_names.scene.write_pair", side_effect=PermissionError("test")):
+        _reject(bpy.ops.xpn.build, "无法写入 TXT")
+    state.output_dir = ""
+    _reject(bpy.ops.xpn.build, "请选择模型原目录")
+    # A missing importer path prompts for the model directory in interactive use.
+    ui = import_module("xps_bone_names.ui")
+    selector = Mock(xpn=state)
+    operator = Mock()
+    assert ui.XPN_OT_Build.invoke(operator, SimpleNamespace(window_manager=selector), None) == {"RUNNING_MODAL"}
+    selector.fileselect_add.assert_called_once_with(operator)
+    assert len(bpy.data.scenes) == scene_count and context.scene == scene
+    assert bpy.ops.xpn.build(directory=str(folder)) == {"FINISHED"}
+    assert state.output_dir == str(folder)
+    assert context.active_object.data.bones.keys() == list(targets.values())
+    mesh = next(obj for obj in context.selected_objects if obj.type == "MESH")
+    assert "Ribbon  LEFT 1B" in mesh.vertex_groups and "q03_1" not in mesh.vertex_groups
+    assert rig.data.bones.keys() == names and after.read_bytes() == original
+    assert (folder / (rig.name + "_001_before.txt")).read_bytes() == before.read_bytes()
+    latest = folder / (rig.name + "_001_after.txt")
+    assert latest.read_text(encoding="utf-8").splitlines() == list(targets.values())
+    context.window.scene = scene
+    context.view_layer.objects.active = rig
+    state.prefix = "skirt"
+    print("PASS TXT round trip, invalid inputs, swaps, exact case, chain edits and failed write cleanup")
+
+
 def _run(rig: Object, skirt: Object) -> None:
+    with TemporaryDirectory() as directory:
+        folder = Path(directory) / "模型 目录"
+        folder.mkdir()
+        rig["import_folder"] = str(folder)
+        try:
+            _run_checks(rig, skirt, folder)
+        finally:
+            del rig["import_folder"]
+
+
+def _run_checks(rig: Object, skirt: Object, folder: Path) -> None:
     context = bpy.context
     scene = context.scene
     state = context.window_manager.xpn
     assert bpy.ops.xpn.scan() == {"FINISHED"}
+    assert state.output_dir and Path(state.output_dir) == folder
     _check_view("NAMED", 49)
     state.view = "UNNAMED"
     _check_view("UNNAMED", 0)
@@ -342,6 +436,7 @@ def _run(rig: Object, skirt: Object) -> None:
 
     context.window.scene = scene
     context.view_layer.objects.active = rig
+    _check_txt(rig, folder)
     skirt.data.materials[0].name = "etc"
     assert bpy.ops.xpn.scan() == {"FINISHED"}
     _check_focus(rig)

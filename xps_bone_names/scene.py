@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ import bpy
 from bpy.types import Bone, Object, Scene, VertexGroup
 from mathutils import Vector
 
-from xps_bone_names.categories import MAX_NAME_BYTES
+from xps_bone_names.text_map import validate_targets, write_pair
 
 WEIGHT_EPSILON = 1e-6
 
@@ -22,6 +23,72 @@ def _bound_meshes(scene: Scene, rig: Object) -> list[Object]:
         for obj in scene.objects
         if obj.type == "MESH" and any(mod.type == "ARMATURE" and mod.object == rig for mod in obj.modifiers)
     ]
+
+
+def absolute_path(value: str, library: Any = None) -> Path:
+    """Never resolve an unsaved Blender-relative path against the working directory."""
+    if value.startswith("//") and not (library or bpy.data.filepath):
+        raise ValueError("工程尚未保存，请选择绝对路径")
+    path = Path(bpy.path.abspath(value, library=library))
+    if not path.is_absolute():
+        raise ValueError("请选择完整的文件或目录路径")
+    return path
+
+
+def _texture_directories(material: Any) -> Iterable[Path]:
+    """Newer MMD Tools records PMX-relative texture names on the imported materials."""
+    mmd = getattr(material, "mmd_material", None)
+    if not mmd or not material.node_tree:
+        return
+    for kind, field in (
+        ("base", "texture_rel_path"),
+        ("sphere", "sphere_texture_rel_path"),
+        ("toon", "toon_texture_rel_path"),
+    ):
+        relative = Path(getattr(mmd, field, "").replace("\\", "/"))
+        node = material.node_tree.nodes.get("mmd_" + kind + "_tex")
+        image = getattr(node, "image", None)
+        if not image or not relative.parts or relative.is_absolute() or ".." in relative.parts:
+            continue
+        try:
+            path = absolute_path(image.filepath, image.library)
+        except ValueError:
+            continue
+        if len(path.parts) > len(relative.parts):
+            parent = path.parents[len(relative.parts) - 1]
+            if parent / relative == path:
+                yield parent
+
+
+def model_directory(rig: Object, scene: Scene) -> str:
+    """Return a model-specific directory or let the user choose if it is uncertain."""
+    obj = rig
+    while obj:
+        folder = obj.get("import_folder")
+        if isinstance(folder, str) and folder:
+            try:
+                path = absolute_path(folder, obj.library)
+                if path.is_dir():
+                    return str(path)
+            except (ValueError, OSError):
+                pass
+        obj = obj.parent
+
+    # A shared texture directory alone is not evidence of the original model location.
+    if not rig.parent:
+        return ""
+    materials = {slot.material for mesh in _bound_meshes(scene, rig) for slot in mesh.material_slots if slot.material}
+    folders = {path for material in materials for path in _texture_directories(material)}
+    if len(folders) == 1:
+        directory = folders.pop()
+        stem = rig.parent.name
+        try:
+            if Path(stem).name == stem and any((directory / (stem + ext)).is_file() for ext in (".pmx", ".pmd")):
+                return str(directory)
+        except OSError:
+            # An unavailable texture share must not prevent the bone preview.
+            return ""
+    return ""
 
 
 def _material_names(mesh: Object) -> dict[int, set[str]]:
@@ -90,13 +157,7 @@ def _validate(rig: Object, meshes: list[Object], changes: dict[str, str]) -> Non
         raise ValueError("未找到通过骨架修改器绑定的网格")
     if set(changes) != set(rig.data.bones.keys()):
         raise ValueError("骨骼列表已变化，请重新预览")
-    seen = set()
-    for source, target in changes.items():
-        if not target or len(target.encode("utf-8")) > MAX_NAME_BYTES or any(c in target for c in ":\n\r\t"):
-            raise ValueError(f"名称为空、过长或包含不支持的符号  {source}")
-        if target.casefold() in seen:
-            raise ValueError(f"目标名重复  {target}")
-        seen.add(target.casefold())
+    seen = validate_targets(changes)
     for mesh in meshes:
         for group in mesh.vertex_groups:
             if group.name not in changes and group.name.casefold() in seen:
@@ -138,16 +199,17 @@ def _prepare_mesh(source: Object, copy: Object, rig: Object, changes: dict[str, 
     copy.modifiers.new("Armature", "ARMATURE").object = rig
 
 
-def create_copy(scene: Scene, rig: Object, changes: dict[str, str]) -> Scene:
+def create_copy(scene: Scene, rig: Object, changes: dict[str, str], directory: Path) -> tuple[Scene, Path, Path]:
     """Build and select an export copy, cleaning up partial copies on error.
 
     Args:
         scene: Source scene containing the selected armature.
         rig: Armature whose rest pose and hierarchy should be copied.
         changes: One target per original bone, including unchanged names.
+        directory: Original model folder for the two text files.
 
     Returns:
-        A new scene with the copied rig and bound meshes selected.
+        The new scene with the copied rig and meshes selected, then the two file paths.
     """
     meshes = _bound_meshes(scene, rig)
     _validate(rig, meshes, changes)
@@ -182,7 +244,10 @@ def create_copy(scene: Scene, rig: Object, changes: dict[str, str]) -> Scene:
         for obj in objects:
             obj.select_set(True, view_layer=layer)
         layer.objects.active = armature
-        return output
+        # The UI sorts by suggestion. The text files always follow the original rig.
+        ordered = {bone.name: changes[bone.name] for bone in rig.data.bones}
+        before, after = write_pair(directory, rig.name, ordered)
+        return output, before, after
     except Exception:
         bpy.data.scenes.remove(output)
         for obj in objects:

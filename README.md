@@ -1,14 +1,14 @@
 # XPS Bone Names
 
-[下载 v0.3.4 安装包](packages/xps_bone_names-0.3.4.zip?raw=true) · [历史版本](packages/)
+[下载 v0.3.5 安装包](packages/xps_bone_names-0.3.5.zip?raw=true) · [历史版本](packages/)
 
 在 Blender 中为 MMD 模型生成人体和附件骨名，方便在 XPS 中查找、配对和摆姿。插件在新场景中复制骨架与网格，同步修改骨名和顶点组，保留原模型。全程本地运行，无需 AI 服务或额外 Python 包。
 
 ## 安装与升级
 
-1. 下载 `xps_bone_names-0.3.4.zip`，不要解压。GitHub 的 **Code → Download ZIP** 是整个仓库的源码，无法直接安装。
+1. 下载 `xps_bone_names-0.3.5.zip`，不要解压。GitHub 的 **Code → Download ZIP** 是整个仓库的源码，无法直接安装。
 2. 打开 **编辑 → 偏好设置 → 插件**（Edit → Preferences → Add-ons）。升级前请先保存工作，移除旧插件并完全重启 Blender，避免沿用旧版界面。
-3. 按下表安装 ZIP，搜索 `Bone Names`，勾选 **MMD → XPS | Bone Names**。在 3D 视图按 **N → XPS Names**，确认面板标题显示 **0.3.4**。
+3. 按下表安装 ZIP，搜索 `Bone Names`，勾选 **MMD → XPS | Bone Names**。在 3D 视图按 **N → XPS Names**，确认面板标题显示 **0.3.5**。
 
 | 已测试的 Blender 版本 | 插件页面的安装入口 |
 | --- | --- |
@@ -20,7 +20,16 @@
 1. 用 [MMD Tools](https://github.com/MMD-Blender/blender_mmd_tools) 导入 PMX 或 PMD。尽量在合并材质前预览，保留原始骨名和材质信息。
 2. 选中骨架，在 3D 视图按 **N → XPS Names → 预览骨名**。点击 **已命名** 或 **未命名** 切换列表，两个标签会显示各自的骨骼数量。
 3. 点击骨名在 3D 视图中核对位置。单条链选好类别后点击 **应用到列表当前链**。多条链可在 **未命名** 中分别勾选一节，选择同一类别，点击 **应用到勾选项**。生成目标名的骨骼会移入 **已命名**。
-4. 点击 **生成导出副本**，用兼容当前 Blender 的 XPS 导出器导出新场景中已选中的对象。副本沿用原材质，插件不转换动画、IK、物理或贴图。
+4. 确认 **模型原目录**，点击 **生成导出副本**。插件会在该目录保存两份 TXT。若无法自动定位原目录，点击时会弹出目录选择器。用兼容当前 Blender 的 XPS 导出器导出新场景中已选中的对象。副本沿用原材质，插件不转换动画、IK、物理或贴图。
+
+### 保存和复用 TXT 骨名
+
+每次生成副本都会写出 `骨架名_before.txt`（原名）和 `骨架名_after.txt`（副本中的实际名称）。两份文件均为 UTF-8，无表头，每行一个骨名，同一行对应同一根骨骼。顺序以 Blender 原骨架为准，包括保留原名的骨骼和导入器新增的辅助骨。文件已存在时，两份文件共用新编号，如 `骨架名_001_before.txt` 和 `骨架名_001_after.txt`。
+
+1. 保留 `before` 文件，编辑 `after` 中对应的行。无需改名的行填原名，不能留空。也可使用自己准备的两份 TXT。
+2. 选中**原骨架**，点击 **预览骨名 → 从 TXT 导入骨名**，分别选择 **转换前** 和 **转换后** 文件，点击 **导入 TXT 到预览**。
+3. 插件核对两份文件的行数和当前骨骼总数，按原名匹配模型。三者数量不一致、原名缺失或重复、目标名重复（忽略大小写）、含有冒号或超过 63 个 UTF-8 字节时，导入会停止并保留当前预览。
+4. 导入成功会替换当前预览。外部名称保留大小写和空格，还可继续手工调整。核对后直接点击 **生成导出副本**。再次点击 **预览骨名** 会恢复自动建议。
 
 ### 翅膀与自定义类别
 
@@ -57,9 +66,9 @@
 
 ## 验证与开发
 
-v0.3.4 在表中五个 Linux 版本上通过 ZIP 安装、启停和后台功能测试。用真实 PMX 的骨架验证了三组对称附件链的批量命名与独立编号。另在 Blender 2.80 中用 [XNALaraMesh 2.0.2](https://github.com/johnzero7/XNALaraMesh) 导出并回读合成模型，核对了翅膀、中英文自定义骨名和层级。尚未在图形界面、Windows、macOS 或 XPS 桌面程序中验证。
+v0.3.5 在表中五个 Linux 版本上通过 ZIP 安装、启停和后台功能测试。另用 MMD Tools 在 Blender 2.80、4.5.18 和 5.3.1 导入真实 PMX，核对了模型目录、TXT 往返、骨骼层级、顶点组和权重。尚未在图形界面、Windows、macOS 或 XPS 桌面程序中验证。
 
-修改 [人体别名](xps_bone_names/aliases.py)、[整链分类](xps_bone_names/categories.py) 或 [空间配对和编号](xps_bone_names/planning.py) 后，在仓库根目录执行以下命令。第一条会生成 `dist/xps_bone_names.zip`。
+修改 [人体别名](xps_bone_names/aliases.py)、[整链分类](xps_bone_names/categories.py)、[空间配对和编号](xps_bone_names/planning.py) 或 [TXT 读写](xps_bone_names/text_map.py) 后，在仓库根目录执行以下命令。第一条会生成 `dist/xps_bone_names.zip`。
 
 ```sh
 python build.py
