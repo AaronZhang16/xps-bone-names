@@ -6,6 +6,7 @@ import unittest
 from copy import deepcopy
 
 from xps_bone_names import planning as pl
+from xps_bone_names.categories import custom_category
 
 
 def _body() -> list[pl.Bone]:
@@ -43,6 +44,46 @@ def _rows(records: list[pl.Bone], **options: object) -> dict[str, pl.Bone]:
 
 class CategoryTests(unittest.TestCase):
     """Test classes and chain names, independent of the preview UI."""
+
+    def test_manual_wings_and_custom_pairs(self) -> None:
+        """Pairs in different categories have independent numbers and mirror links."""
+        records = _body()
+        overrides = {}
+        for marker, sign in (("L", 1), ("R", -1)):
+            for group, category in (("A", "wing"), ("B", "  Aura   Flare "), ("C", "飘羽")):
+                records += _chain(marker + group, "上半身2", (0.23 * sign, 0.14, 0.8), "etc")
+                overrides[marker + group + "1"] = category
+        rows = _rows(records, overrides=overrides)
+        for group, prefix in (("A", "wing"), ("B", "aura flare"), ("C", "飘羽")):
+            for n, suffix in enumerate("abc"):
+                left, right = f"L{group}{n}", f"R{group}{n}"
+                self.assertEqual(rows[left]["target"], f"{prefix} left 1{suffix}")
+                self.assertEqual(rows[right]["target"], f"{prefix} right 1{suffix}")
+                self.assertEqual(rows[left]["mirror"], right)
+                self.assertEqual(rows[right]["mirror"], left)
+        self.assertEqual(rows, _rows(list(reversed(records)), overrides=overrides))
+
+    def test_custom_validation_and_byte_limit(self) -> None:
+        """Check the complete UTF-8 target before the preview can be modified."""
+        for invalid in (" ", "keep", "AUTO", "custom", "Wing", "left cuff", "x:y", "a\x00b"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                custom_category(invalid)
+        records = _body() + _chain("X", "上半身2", (0, 0.1, 0.7), "etc")
+        name = "羽" * 17 + "ab"
+        rows = _rows(records, selected={"X1"}, prefix=name)
+        self.assertEqual(rows["X0"]["target"], name + " center 1a")
+        with self.assertRaisesRegex(ValueError, "63"):
+            _rows(records, selected={"X1"}, prefix=name + "c")
+
+    def test_single_bone_wings_can_share_a_pivot(self) -> None:
+        records = _body()
+        for label, sign in (("A", 1), ("B", -1)):
+            bone = _chain(label, "上半身2", (0, 0.1, 0.7), "etc", count=1)[0]
+            bone["tail"] = (0.4 * sign, 0.2, 0.9)
+            records.append(bone)
+        rows = _rows(records, selected={"A0", "B0"}, prefix="wing")
+        self.assertEqual(rows["A0"]["target"], "wing left 1a")
+        self.assertEqual(rows["B0"]["target"], "wing right 1a")
 
     def test_tail_ignores_duplicate_skirt_label(self) -> None:
         """A copied English name must not turn a tail into another skirt panel."""

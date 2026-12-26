@@ -14,6 +14,7 @@ Bone = Dict[str, Any]
 Bones = Dict[str, Bone]
 
 UNCLASSIFIED = "未分类"
+MAX_NAME_BYTES = 63  # Blender 2.80 bone and vertex group names, excluding the terminator.
 CATEGORIES = {
     "skirt": "裙摆",
     "skirt outer": "外层裙摆",
@@ -27,6 +28,7 @@ CATEGORIES = {
     "ribbon": "其他飘带",
     "coat": "外套",
     "cape": "披风",
+    "wing": "翅膀",
 }
 PANELS = {"skirt", "skirt outer", "skirt inner", "coat", "cape"}
 
@@ -41,6 +43,22 @@ ORNAMENT = re.compile(r"挂饰|掛飾|装饰|飾り|ペンダント|pendant|orna
 SKIRT = re.compile(r"スカート|裙|skirt")
 BACK_PANEL = re.compile(r"(?:后|後|back|rear)q\d")
 HELPER = re.compile(r"錘|锤|ダミー|dummy|end$|tip$|先$|rigidbody|^mmd(?:helper|shadow)")
+
+
+def custom_category(value: str) -> str:
+    """Normalize one accessory prefix. Directions and numbering come from the planner."""
+    if ":" in value or any(not char.isprintable() and not char.isspace() for char in value):
+        raise ValueError("自定义类别不能包含冒号或控制字符")
+    name = " ".join(value.split()).lower()
+    if not name:
+        raise ValueError("请输入自定义类别")
+    if name in {"keep", "auto", "custom"}:
+        raise ValueError("自定义类别不能使用保留字 " + name)
+    if name in CATEGORIES:
+        raise ValueError(f"已有该类别，请直接选择「{CATEGORIES[name]}」")
+    if re.search(r"\b(left|right|center)\b", name):
+        raise ValueError("方向由插件自动添加，请从类别名中去掉 left、right 或 center")
+    return name
 
 
 @dataclass
@@ -169,7 +187,11 @@ def classify(rows: Bones, overrides: Mapping[str, str]) -> list[Segment]:
     for path in _paths(rows):
         root = path[0]["name"]
         region = _attachment(path[0], rows)
-        choices = {overrides[row["name"]] for row in path if row["name"] in overrides}
+        choices = set()
+        for row in path:
+            if row["name"] in overrides:
+                choice = overrides[row["name"]]
+                choices.add(choice if choice in CATEGORIES or choice == "keep" else custom_category(choice))
         if len(choices) > 1:
             raise ValueError("同一条骨链指定了多个类别  " + root)
         manual = bool(choices)
@@ -178,8 +200,6 @@ def classify(rows: Bones, overrides: Mapping[str, str]) -> list[Segment]:
         active = weighted or path
         if manual:
             kind = choices.pop()
-            if kind not in CATEGORIES and kind != "keep":
-                raise ValueError("未知类别  " + kind)
             reason = "手动指定"
         elif not weighted:
             kind, reason = "", "整链无直接权重，保留原名"

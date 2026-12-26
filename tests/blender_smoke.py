@@ -276,6 +276,56 @@ def _check_batch(state: bpy.types.PropertyGroup) -> None:
     print("PASS batch selection, empty and hidden batches, paired chains and independent edits")
 
 
+def _check_categories(rig: Object, skirt: Object) -> None:
+    """Exercise new category controls, persistence and vertex group names in the export copy."""
+    context = bpy.context
+    scene = context.scene
+    state = context.window_manager.xpn
+    rows = {row.src: row for row in state.items}
+    codes = state.bl_rna.properties["prefix"].enum_items
+    assert codes["wing"].name == "翅膀" and codes["custom"].name == "自定义"
+    state.view = "UNNAMED"
+    state.prefix = "wing"
+    rows["q01_1"].checked = rows["q07_1"].checked = True
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"FINISHED"}
+    assert rows["q01_0"].dest == "wing left 1a" and rows["q07_2"].dest == "wing right 1c"
+    state.view = "UNNAMED"
+    rows["q02_1"].checked = rows["q06_1"].checked = True
+    state.prefix = "custom"
+    panel = Mock()
+    import_module("xps_bone_names.ui").XPN_PT_Names.draw(SimpleNamespace(layout=panel), context)
+    panel.box.return_value.prop.assert_any_call(state, "custom_prefix")
+    for invalid in ("  ", "keep", "bad:label"):
+        state.custom_prefix = invalid
+        assert bpy.ops.xpn.cloth(from_checked=True) == {"CANCELLED"}
+        assert rows["q02_1"].checked and rows["q06_1"].checked and not rows["q02_1"].dest
+    state.custom_prefix = "  Aura   Flare "
+    rows["頭"].dest = "AURA  Flare Left 1A"
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"CANCELLED"}
+    assert rows["頭"].dest == "AURA  Flare Left 1A" and rows["q02_1"].checked and not rows["q02_1"].dest
+    rows["頭"].dest = rows["頭"].suggestion
+    assert bpy.ops.xpn.cloth(from_checked=True) == {"FINISHED"}
+    state.index = next(i for i, item in enumerate(state.items) if item.src == "q04_2")
+    state.custom_prefix = "流光"
+    assert bpy.ops.xpn.cloth(from_list=True) == {"FINISHED"}
+    assert rows["q02_1"].category == "aura flare" and rows["q04_0"].dest == "流光 center 1a"
+    assert rows["q06_1"].dest == "aura flare right 1b" and rows["q01_1"].dest == "wing left 1b"
+    state.prefix = "auto"
+    assert bpy.ops.xpn.cloth(from_list=True) == {"FINISHED"}
+    assert not rows["q04_0"].dest and not rows["q04_0"].override
+    assert bpy.ops.xpn.build() == {"FINISHED"}
+    copy = context.active_object
+    mesh = next(obj for obj in context.selected_objects if obj.type == "MESH")
+    for name in ("wing left 1a", "wing right 1c", "aura flare left 1c", "aura flare right 1b", "q04_0"):
+        assert name in copy.data.bones and name in mesh.vertex_groups
+    assert "q01_0" in rig.data.bones and "q01_0" in skirt.vertex_groups and _weights(mesh) == _weights(skirt)
+    context.window.scene = scene
+    context.view_layer.objects.active = rig
+    state.prefix, state.custom_prefix = "skirt", ""
+    assert bpy.ops.xpn.scan() == {"FINISHED"}
+    print("PASS wings, custom input, rejected values, independent chains, reset and export groups")
+
+
 def _run(rig: Object, skirt: Object) -> None:
     context = bpy.context
     scene = context.scene
@@ -297,6 +347,7 @@ def _run(rig: Object, skirt: Object) -> None:
     _check_focus(rig)
     _check_drag(state)
     _check_batch(state)
+    _check_categories(rig, skirt)
     rows = {item.src: item for item in state.items}
     assert not rows["q01_0"].dest
     _check_view("NAMED", 25)

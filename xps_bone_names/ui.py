@@ -10,12 +10,13 @@ from bpy.types import Context, Object, Operator, Panel, PropertyGroup, Scene, UI
 
 from xps_bone_names import bl_info, drag
 from xps_bone_names.aliases import ALIASES, key
-from xps_bone_names.categories import CATEGORIES, Bone
+from xps_bone_names.categories import CATEGORIES, Bone, custom_category
 from xps_bone_names.focus import focus_bone, restore_display
 from xps_bone_names.planning import plan
 from xps_bone_names.scene import create_copy, extract
 
 CHAIN_TYPES = [(code, title, code) for code, title in CATEGORIES.items()] + [
+    ("custom", "自定义", "输入类别名，自动添加方向、链编号和节序号"),
     ("keep", "保留原名", "清除本链的命名建议"),
     ("auto", "恢复自动判断", "仅撤销本链的手动分类"),
 ]
@@ -109,6 +110,7 @@ class XPN_PG_State(PropertyGroup):
     message: StringProperty()
     forward: EnumProperty(name="角色前方", items=FORWARD_AXES)
     prefix: EnumProperty(name="骨链类别", items=CHAIN_TYPES)
+    custom_prefix: StringProperty(name="自定义类别", description="只填类别名，例如 aura flare，方向和编号由插件生成")
     extra: BoolProperty(name="手动指定前方", default=False)
 
 
@@ -169,8 +171,16 @@ def _current(context: Context) -> bool:
     )
 
 
-def _fill(item: XPN_PG_Item, record: Bone, preserve_edit: bool = False) -> None:
-    edit = item.dest if preserve_edit and item.dest != item.suggestion else None
+def _suggestion(record: Bone) -> str:
+    # Uncertain body aliases (e.g. competing D bones) stay opt-in.
+    return "" if record["status"] == "review" and not record["chain"] else record["target"]
+
+
+def _export_name(source: str, dest: str) -> str:
+    return " ".join(dest.split()).lower() or source
+
+
+def _fill(item: XPN_PG_Item, record: Bone, dest: str) -> None:
     item.src = record["name"]
     item.parent = record["parent"]
     item.segment = record["segment"]
@@ -178,9 +188,8 @@ def _fill(item: XPN_PG_Item, record: Bone, preserve_edit: bool = False) -> None:
     item.override = item.category if record["manual"] else ""
     item.note = record["reason"]
     item.warn = record["status"] == "review"
-    # Uncertain body aliases (e.g. competing D bones) stay opt-in.
-    item.suggestion = "" if item.warn and not record["chain"] else record["target"]
-    item.dest = edit if edit is not None else item.suggestion
+    item.suggestion = _suggestion(record)
+    item.dest = dest
 
 
 def _same_hierarchy(state: XPN_PG_State) -> bool:
@@ -224,7 +233,7 @@ class XPN_OT_Scan(Operator):
         state.index = -1
         state.message = " / ".join(result["summary"]["warnings"])
         for row in sorted(result["bones"], key=lambda r: (not bool(r["chain"]), r["target"] or "~", r["name"])):
-            _fill(state.items.add(), row)
+            _fill(state.items.add(), row, _suggestion(row))
         state.index = next((i for i, item in enumerate(state.items) if _group(item) == "NAMED"), 0)
         return {"FINISHED"}
 
@@ -327,12 +336,19 @@ class XPN_OT_Cloth(Operator):
             self.report({"WARNING"}, "请选择一节附件骨，人体骨和传动骨不参与整链改类")
             return {"CANCELLED"}
 
+        category = state.prefix
+        if category == "custom":
+            try:
+                category = custom_category(state.custom_prefix)
+            except ValueError as error:
+                self.report({"WARNING"}, str(error))
+                return {"CANCELLED"}
         records = extract(context.active_object, context.scene)
 
         # Keep previous chain choices. Never promote an automatic guess to a body alias.
         overrides = {item.segment: item.override for item in state.items if item.override and item.segment not in roots}
-        if state.prefix != "auto":
-            overrides.update(dict.fromkeys(roots, state.prefix))
+        if category != "auto":
+            overrides.update(dict.fromkeys(roots, category))
         for row in records:
             item = items[row["name"]]
             alias = item.dest.strip()
@@ -344,10 +360,29 @@ class XPN_OT_Cloth(Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
+        # Stage the entire batch so a collision cannot clear checks or overwrite edits.
+        updates = []
+        seen = set()
+        renamed = set()
         for row in result["bones"]:
             item = items[row["name"]]
             changed = item.segment in roots
-            _fill(item, row, preserve_edit=not changed)
+            if changed and row["manual"] and row["chain"] and not row["target"]:
+                self.report({"WARNING"}, row["reason"])
+                return {"CANCELLED"}
+            keep_edit = not changed and item.dest != item.suggestion
+            dest = item.dest if keep_edit else _suggestion(row)
+            name = _export_name(item.src, dest).casefold()
+            if name != _export_name(item.src, item.dest).casefold():
+                renamed.add(name)
+            if name in seen and name in renamed:
+                self.report({"WARNING"}, "目标名重复，请修改类别或已有目标名  " + name)
+                return {"CANCELLED"}
+            seen.add(name)
+            updates.append((item, row, dest, changed))
+
+        for item, row, dest, changed in updates:
+            _fill(item, row, dest)
             if changed:
                 item.checked = False
         # If the selected joint is a zero-weight bridge, focus a named sibling in its chain.
@@ -382,7 +417,7 @@ class XPN_OT_Build(Operator):
             self.report({"ERROR"}, "骨架层级已更改，请重新预览")
             return {"CANCELLED"}
         rig = context.active_object
-        changes = {item.src: " ".join(item.dest.split()).lower() or item.src for item in state.items}
+        changes = {item.src: _export_name(item.src, item.dest) for item in state.items}
         restore_display(state)
         try:
             output = create_copy(context.scene, rig, changes)
@@ -437,6 +472,8 @@ class XPN_PT_Names(Panel):
                 category = CATEGORIES.get(item.category, "")
                 if category:
                     layout.label(text=("手动分类  " if item.override else "自动分类  ") + category)
+                elif item.override and item.override != "keep":
+                    layout.label(text="自定义分类  " + item.category)
                 if item.dest != item.suggestion:
                     layout.label(text="手动输入目标名" if item.dest.strip() else "已清空目标名，保留原名")
                 elif item.override == "keep":
@@ -449,6 +486,9 @@ class XPN_PT_Names(Panel):
                 layout.label(text=state.message)
             box = layout.box()
             box.prop(state, "prefix", text="类别")
+            if state.prefix == "custom":
+                box.prop(state, "custom_prefix")
+                box.label(text="只填类别名，方向和编号自动添加", icon="INFO")
             if checked:
                 chains = {item.segment for item in checked}
                 existing = sum(item.segment in chains and _group(item) == "NAMED" for item in state.items)

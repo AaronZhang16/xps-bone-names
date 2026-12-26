@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, Sequence
 
 from xps_bone_names.aliases import ALIASES, key
-from xps_bone_names.categories import PANELS, UNCLASSIFIED, Bones, Segment, classify
+from xps_bone_names.categories import MAX_NAME_BYTES, PANELS, UNCLASSIFIED, Bones, Segment, classify
 from xps_bone_names.categories import Bone as Bone
 
 SPECIAL = re.compile(r"捩|ねじ|捻|twist|^[左右](?:足|ひざ|膝|足首)d$|ik|補助|辅助|cancel|キャンセル|足先ex")
@@ -295,8 +295,11 @@ def _name_pair(pair: list[_Chain], number: int, prefix: str) -> None:
             base = f"{prefix} {chain.side} {number}"
         for depth, bone in enumerate(chain.bones, 1):
             issues = notes if bone.get("weight") else [*notes, "无直接权重"]
+            target = base + suffix(depth)
+            if len(target.encode("utf-8")) > MAX_NAME_BYTES:
+                raise ValueError(f"生成的骨名超过 {MAX_NAME_BYTES} 字节，请缩短自定义类别")
             bone.update(
-                target=base + suffix(depth),
+                target=target,
                 chain=base,
                 depth=depth,
                 angle=round(chain.angle, 2),
@@ -326,6 +329,13 @@ def _accessory(segment: Segment, frame: _Frame | None) -> _Chain:
         if abs(x) < 0.009:
             average = _mean([row["head"] for row in bones])
             x = _dot(_subtract(average, frame.center), frame.left) / frame.height
+        if segment.category == "wing" and abs(x) < 0.009:
+            # A pair of single-joint wings can share a pivot on the spine.
+            for point in (bones[-1].get("centroid"), bones[-1].get("tail")):
+                if point is not None:
+                    x = _dot(_subtract(point, frame.center), frame.left) / frame.height
+                    if abs(x) >= 0.009:
+                        break
         if abs(x) >= 0.009:
             side = "left" if x > 0 else "right"
     angle = math.degrees(math.atan2(x, y))
@@ -442,7 +452,7 @@ def plan(
         records: Bones with unique source names, rest positions and parent names.
         selected: Each selected bone designates its entire linear chain.
         forward: AUTO or a signed armature-local axis such as -Y.
-        prefix: Category to apply to selected chains.
+        prefix: Built-in category or custom accessory prefix for selected chains.
         overrides: Per-chain category overrides keyed by any member, including "keep".
 
     Returns:

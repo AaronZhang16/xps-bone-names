@@ -11,7 +11,8 @@ import bpy
 from bpy.types import Bone, Object, Scene, VertexGroup
 from mathutils import Vector
 
-MAX_NAME_BYTES = 63
+from xps_bone_names.categories import MAX_NAME_BYTES
+
 WEIGHT_EPSILON = 1e-6
 
 
