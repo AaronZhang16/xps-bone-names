@@ -6,7 +6,7 @@ import sys
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import bpy
 from bpy.types import Object
@@ -99,7 +99,7 @@ def _check_view(view: str, count: int, selected: str = "") -> None:
     if named:
         button.assert_any_call("xpn.focus", text=item.dest.strip(), translate=False, emboss=False)
     else:
-        row.row.return_value.prop.assert_called_once_with(item, "checked", text="")
+        row.row.return_value.prop.assert_called_once_with(item, "drag_checked", text="")
 
 
 def _check_focus(rig: Object) -> None:
@@ -155,6 +155,78 @@ def _check_focus(rig: Object) -> None:
     assert bpy.ops.xpn.scan() == {"FINISHED"}
     assert not any(row.checked for row in state.items)
     print("PASS original bone focus, repeated clicks, check isolation and temporary visibility restoration")
+
+
+def _check_drag(state: bpy.types.PropertyGroup) -> None:
+    """Drive timer events against real rows. Supply the window coordinates missing in background mode."""
+    drag = import_module("xps_bone_names.drag")
+    state.view = "UNNAMED"
+    indices = [i for i, item in enumerate(state.items) if not item.dest]
+    state.items[indices.pop(8)].dest = "already named"
+    state.items[indices[9]].segment = ""  # A disabled row must not interrupt scrolling.
+    region = SimpleNamespace(as_pointer=lambda: 7, view2d=SimpleNamespace(region_to_view=lambda x, y: (x, y)))
+    ctx = SimpleNamespace(
+        window=bpy.context.window,
+        window_manager=bpy.context.window_manager,
+        preferences=SimpleNamespace(system=SimpleNamespace(dpi=72, pixel_size=1)),
+        region=region,
+    )
+
+    def draw(first: int) -> None:
+        drag.begin_list(ctx)
+        for index in indices[first : first + 8]:
+            drag.record_row(ctx, index)
+
+    def event(y: int, time: float, start: int = -1, value: str = "PRESS") -> set[str]:
+        mouse = SimpleNamespace(mouse_x=40, mouse_y=y, type="LEFTMOUSE", value=value)
+        with patch.object(drag, "monotonic", return_value=time):
+            return drag.XPN_OT_DragTick.invoke(SimpleNamespace(start=start), ctx, mouse)
+
+    try:
+        draw(0)
+        origin = state.items[indices[2]]
+        origin.drag_checked = True
+        assert origin.checked
+        assert event(300, 0, indices[2]) == {"FINISHED"}
+        assert bpy.app.timers.is_registered(drag._drag)
+        for i in indices[3:8]:
+            state.items[i].drag_checked = True
+        event(200, 0.1)
+        event(200, 0.2)
+        assert not state.items[indices[8]].checked
+        event(200, 0.4)
+        assert state.index == indices[8] and state.items[indices[8]].checked
+        event(200, 0.5)  # No redraw yet.
+        assert state.index == indices[8]
+        draw(1)
+        event(200, 0.6)
+        assert state.index == indices[9] and not state.items[indices[9]].checked
+        draw(2)
+        event(240, 0.7)  # Leaving the edge stops scrolling.
+        event(240, 1.0)
+        assert state.index == indices[9]
+        event(200, 1.1)
+        event(200, 1.4)
+        assert state.index == indices[10] and state.items[indices[10]].checked
+        draw(3)
+        assert event(200, 1.5, value="RELEASE") == {"CANCELLED"}
+        assert not state.items[indices[11]].checked
+        drag.stop()
+        draw(0)
+        state.items[indices[7]].drag_checked = False
+        event(200, 2, indices[7])
+        event(200, 2.5)
+        assert state.items[indices[8]].checked  # A stationary click alone is not a drag.
+        event(190, 2.6)
+        event(190, 2.9)
+        assert not state.items[indices[8]].checked
+        previous = drag._drag
+        state.view = "NAMED"
+        assert drag._drag is None and not bpy.app.timers.is_registered(previous)
+    finally:
+        drag.clear()
+        assert bpy.ops.xpn.scan() == {"FINISHED"}
+    print("PASS simulated edge drag, redraw, pause, release, deselection and filtered rows")
 
 
 def _check_batch(state: bpy.types.PropertyGroup) -> None:
@@ -223,6 +295,7 @@ def _run(rig: Object, skirt: Object) -> None:
     skirt.data.materials[0].name = "etc"
     assert bpy.ops.xpn.scan() == {"FINISHED"}
     _check_focus(rig)
+    _check_drag(state)
     _check_batch(state)
     rows = {item.src: item for item in state.items}
     assert not rows["q01_0"].dest

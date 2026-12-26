@@ -8,7 +8,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Context, Object, Operator, Panel, PropertyGroup, Scene, UILayout, UIList
 
-from xps_bone_names import bl_info
+from xps_bone_names import bl_info, drag
 from xps_bone_names.aliases import ALIASES, key
 from xps_bone_names.categories import CATEGORIES, Bone
 from xps_bone_names.focus import focus_bone, restore_display
@@ -43,6 +43,7 @@ def _active(state: Any) -> bool:
 
 def _select_visible(state: Any, context: Context) -> None:
     """UIList uses unfiltered collection indices. Never keep an invisible selection."""
+    drag.stop()
     if not _active(state):
         state.index = next((i for i, item in enumerate(state.items) if _group(item) == state.view), -1)
 
@@ -74,7 +75,14 @@ class XPN_PG_Item(PropertyGroup):
     override: StringProperty()
     note: StringProperty()
     warn: BoolProperty()
-    checked: BoolProperty(name="勾选骨链", description="批量指定整链类别，同一条链只需勾选一节")
+    checked: BoolProperty()
+    drag_checked: BoolProperty(
+        name="勾选骨链",
+        description="向下拖到列表末行并停留可自动滚动，同一条链只需勾选一节",
+        get=lambda item: item.checked,
+        set=lambda item, value: setattr(item, "checked", value),
+        update=drag.checkbox_changed,
+    )
 
 
 class XPN_PG_DisplayChange(PropertyGroup):
@@ -109,7 +117,7 @@ class XPN_UL_Items(UIList):
 
     def draw_filter(self, context: Context, layout: UILayout) -> None:
         """Replace Blender's default filter controls, which can invert the selected group."""
-        layout.label(text="点击骨名定位，勾选多行可批量改类", icon="INFO")
+        layout.label(text="按住复选框拖至末行可自动下滚", icon="INFO")
 
     def filter_items(self, context: Context, data: Any, propname: str) -> Any:
         """Filter the single source collection without mutating export order or indices."""
@@ -139,10 +147,11 @@ class XPN_UL_Items(UIList):
             right.alignment = "LEFT"
             right.operator("xpn.focus", text=item.dest.strip(), translate=False, emboss=False).index = index
         else:
+            drag.record_row(context, index)
             row = layout.row(align=True)
             check = row.row(align=True)
             check.enabled = _checkable(item)
-            check.prop(item, "checked", text="")
+            check.prop(item, "drag_checked", text="")
             label = row.row()
             label.alignment = "LEFT"
             label.operator("xpn.focus", text=item.src, icon="QUESTION", translate=False, emboss=False).index = index
@@ -207,6 +216,7 @@ class XPN_OT_Scan(Operator):
         except (ValueError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        drag.clear()
         restore_display(state)
         state.rig = rig
         state.scene_ref = context.scene
@@ -275,6 +285,7 @@ class XPN_OT_CheckAll(Operator):
         return _current(context) and context.window_manager.xpn.view == "UNNAMED"
 
     def execute(self, context: Context) -> Set[str]:
+        drag.stop()
         for item in context.window_manager.xpn.items:
             item.checked = self.value and _checkable(item)
         return {"FINISHED"}
@@ -398,6 +409,7 @@ class XPN_PT_Names(Panel):
         """Show the current preview and the operators available in this mode."""
         state = context.window_manager.xpn
         layout = self.layout
+        drag.begin_list(context)
         if state.display_changes:
             layout.operator("xpn.restore_display", icon="LOOP_BACK")
         if not _can_scan(context):
@@ -461,6 +473,7 @@ _CLASSES = (
     XPN_PG_DisplayChange,
     XPN_PG_State,
     XPN_UL_Items,
+    drag.XPN_OT_DragTick,
     XPN_OT_Scan,
     XPN_OT_Focus,
     XPN_OT_RestoreDisplay,
@@ -489,6 +502,7 @@ def register() -> None:
 
 def unregister() -> None:
     """Remove preview data before unregistering property group types."""
+    drag.clear()
     bpy.app.handlers.save_pre.remove(_restore_before_save)
     _restore_before_save(None)
     del bpy.types.WindowManager.xpn
