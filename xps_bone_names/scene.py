@@ -246,7 +246,7 @@ def create_copy(scene: Scene, rig: Object, changes: dict[str, str], directory: P
         layer.objects.active = armature
         # The UI sorts by suggestion. The text files always follow the original rig.
         ordered = {bone.name: changes[bone.name] for bone in rig.data.bones}
-        before, after = write_pair(directory, rig.name, ordered)
+        before, after = write_pair(directory, ordered)
         return output, before, after
     except Exception:
         bpy.data.scenes.remove(output)

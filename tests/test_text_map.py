@@ -15,12 +15,14 @@ class TextMapTests(TestCase):
         self.directory = Path(temp.name)
         self.bones = ["左腕", "Root", "頭"]
         self.changes = {"左腕": "Arm L", "Root": "Root", "頭": "髪  1A"}
-        self.before, self.after = write_pair(self.directory, "测试 骨架", self.changes)
+        self.before, self.after = write_pair(self.directory, self.changes)
 
     def read(self) -> dict:
         return read_pair(self.before, self.after, self.bones)
 
     def test_full_round_trip(self) -> None:
+        self.assertEqual(self.before.name, "bones_before.txt")
+        self.assertEqual(self.after.name, "bones_after.txt")
         self.assertEqual(self.before.read_bytes(), "左腕\nRoot\n頭\n".encode())
         self.assertEqual(self.after.read_bytes(), "Arm L\nRoot\n髪  1A\n".encode())
         self.assertEqual(self.read(), self.changes)
@@ -60,9 +62,9 @@ class TextMapTests(TestCase):
     def test_existing_after_file_is_preserved(self) -> None:
         self.before.unlink()
         original = self.after.read_bytes()
-        before, after = write_pair(self.directory, "测试 骨架", {"one": "new"})
-        self.assertEqual(before.name, "测试 骨架_001_before.txt")
-        self.assertEqual(after.name, "测试 骨架_001_after.txt")
+        before, after = write_pair(self.directory, {"one": "new"})
+        self.assertEqual(before.name, "bones_001_before.txt")
+        self.assertEqual(after.name, "bones_001_after.txt")
         self.assertFalse(self.before.exists())
         self.assertEqual(self.after.read_bytes(), original)
 
@@ -75,10 +77,10 @@ class TextMapTests(TestCase):
             return old_open(path, *args, **kwargs)
 
         with patch.object(Path, "open", fail_after), self.assertRaises(PermissionError):
-            write_pair(self.directory, "new", self.changes)
+            write_pair(self.directory, self.changes)
         self.assertEqual(set(self.directory.iterdir()), {self.before, self.after})
 
     def test_malformed_source_never_creates_files(self) -> None:
         with self.assertRaisesRegex(ValueError, "换行"):
-            write_pair(self.directory, "new", {"two\nlines": "name"})
+            write_pair(self.directory, {"two\nlines": "name"})
         self.assertEqual(set(self.directory.iterdir()), {self.before, self.after})

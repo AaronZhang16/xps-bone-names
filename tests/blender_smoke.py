@@ -343,8 +343,8 @@ def _check_txt(rig: Object, folder: Path) -> None:
     scene = context.scene
     state = context.window_manager.xpn
     names = rig.data.bones.keys()
-    before = folder / (rig.name + "_before.txt")
-    after = folder / (rig.name + "_after.txt")
+    before = folder / "bones_before.txt"
+    after = folder / "bones_after.txt"
     assert before.read_text(encoding="utf-8").splitlines() == names
     assert len(after.read_text(encoding="utf-8").splitlines()) == len(names)
     state.before_path, state.after_path = str(before), str(after)
@@ -399,8 +399,8 @@ def _check_txt(rig: Object, folder: Path) -> None:
     mesh = next(obj for obj in context.selected_objects if obj.type == "MESH")
     assert "Ribbon  LEFT 1B" in mesh.vertex_groups and "q03_1" not in mesh.vertex_groups
     assert rig.data.bones.keys() == names and after.read_bytes() == original
-    assert (folder / (rig.name + "_001_before.txt")).read_bytes() == before.read_bytes()
-    latest = folder / (rig.name + "_001_after.txt")
+    assert (folder / "bones_001_before.txt").read_bytes() == before.read_bytes()
+    latest = folder / "bones_001_after.txt"
     assert latest.read_text(encoding="utf-8").splitlines() == list(targets.values())
     context.window.scene = scene
     context.view_layer.objects.active = rig
@@ -412,6 +412,7 @@ def _run(rig: Object, skirt: Object) -> None:
     with TemporaryDirectory() as directory:
         folder = Path(directory) / "模型 目录"
         folder.mkdir()
+        rig.name = "测试骨架 アーマチュア"
         rig["import_folder"] = str(folder)
         try:
             _run_checks(rig, skirt, folder)

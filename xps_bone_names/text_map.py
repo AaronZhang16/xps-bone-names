@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -51,15 +50,14 @@ def read_pair(before: Path, after: Path, bones: Sequence[str]) -> dict[str, str]
     return changes
 
 
-def write_pair(directory: Path, rig_name: str, changes: Mapping[str, str]) -> tuple[Path, Path]:
+def write_pair(directory: Path, changes: Mapping[str, str]) -> tuple[Path, Path]:
     """Write in source armature order. Never overwrite an existing file or leave half a pair."""
-    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", rig_name).strip(" .") or "XPS"
     for source in changes:
         if not source.strip() or "\n" in source or "\r" in source:
             raise ValueError(f"原骨名为空或含换行，无法写入 TXT  {source!r}")
     index = 0
     while True:
-        prefix = f"{stem}_{index:03d}" if index else stem
+        prefix = f"bones_{index:03d}" if index else "bones"
         before, after = directory / f"{prefix}_before.txt", directory / f"{prefix}_after.txt"
         created: list[Path] = []
         try:
