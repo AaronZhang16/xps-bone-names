@@ -1,24 +1,55 @@
 # XPS Bone Names
 
-**v0.3.7** · [English ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) · [中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true) · [中文说明](#插件能做什么) · [Previous versions / 历史版本](packages/) · [Project structure / 项目结构](#project-structure--项目结构)
+**XPS Bone Names** is a Blender add-on for batch renaming bones when converting MikuMikuDance models (`.pmx` or `.pmd`) to XNALara/XPS. Import the model, review the proposed names, then export a renamed copy. Your original rig and meshes stay intact.
 
-## What it does
+**v0.3.7** · [English ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) · [中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true) · [中文说明](#项目简介) · [Previous versions / 历史版本](packages/) · [Project structure / 项目结构](#project-structure--项目结构)
 
-XPS Bone Names is a Blender add-on for renaming bones when converting MMD models (`.pmx` or `.pmd`) to XPS. Preview the proposed names, edit them, then create a separate `XPS Export` scene with the renamed armature, bound meshes and matching vertex groups. A separate XPS exporter writes the `.xps` file.
+## Requirements
+
+- **Blender** — See the table below for versions tested with this add-on.
+- **MMD model** — Import it with [CATS][cats-home] or [MMD Tools][mmd], or use a model already in Blender. To create an export copy, at least one mesh must reference the selected rig through an **Armature** modifier.
+- **XPS exporter** — Only needed to write the `.xps` file. Choose one for your Blender version.
+
+| Tested Blender version | XPS exporter | ZIP to install |
+| --- | --- | --- |
+| 2.80 | [XPS Tools 2.0.2][xps28] | `XNALaraMesh.2.0.2.zip` |
+| 4.3.2, 4.5.18 LTS | [XNALara-io-Tools 1.4.7][xps4] | `XNALara-io-Tools.zip` |
+| 5.2.6 LTS, 5.3.1 | [XNALaraMesh-blenderNEW 5.3.1][xps5] | `io_xnalara.zip` |
+
+## What gets renamed?
+
+The add-on uses existing names, the bone hierarchy, joint positions and mesh weights to suggest XPS-style names. You can review every suggestion before creating the copy.
+
+- **Body bones** — `左ひじ` and `Elbow.L` on different models can both become `arm left elbow`.
+- **Clothing and accessories** — `skirt left front 1b` identifies the second joint in the first skirt chain on the character’s front left. You can correct a whole chain at once.
+- **Vertex groups** — When you create the `XPS Export` scene, the add-on renames matching vertex groups along with the bones on the copy. Bones without a target keep their original names.
+
+These examples from [PMX to XPS Bone Renamer][reference] show how the names look in Blender and XPS. The exact order of words and numbers can differ in v0.3.7.
+
+| Before renaming | After renaming |
+| --- | --- |
+| ![Blender Outliner with numbered skirt bones](docs/images/blender-before.png) | ![Blender Outliner with skirt bones labeled by side and position](docs/images/blender-after.png) |
+| ![XPS bone list with separate entries for elbows and fingers](docs/images/xps-before.png) | ![XPS tree with arm and finger bones grouped by name](docs/images/xps-after.png) |
 
 ## Why rename MMD bones?
 
-One model might call the left elbow `左ひじ` and another `Elbow.L`. Both can become `arm left elbow`. For accessories, a label like `wing left 1b` tells you which side, chain and joint to pose. Its counterpart is `wing right 1b`. Left and right follow the character’s perspective.
+A numbered skirt bone gives you few clues about which part of the skirt will move. Names that share a prefix let XPS group related bones together. When posing a pair of wings, you can find the counterpart of `wing left 1b` by looking for `wing right 1b`.
 
-The add-on uses names, hierarchy, positions and material weights to suggest matches. You can highlight uncertain bones in the viewport, assign a category to several chains at once and reuse edits from TXT files. The original scene stays intact.
+When a tail hangs close to a skirt, the add-on may classify it as another skirt chain. Click the bone to check it in the viewport and correct the category if needed. You can reuse your corrections on the same rig using the two TXT files saved with each export copy.
 
 ## How to use it
 
 ### 1. Install the add-on
 
-1. Download the [English ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) and leave it zipped. Install one language edition only. Both use the `xps_bone_names` folder and produce identical bone names. To upgrade or switch languages, save your work, remove the old edition and restart Blender.
-2. Open **Edit → Preferences → Add-ons**. In Blender 2.80 click **Install…**. In Blender 4.3 and later choose **▼ → Install from Disk…**.
-3. Select the ZIP, search for `Bone Names` and enable **MMD → XPS | Bone Names**. GitHub’s **Code → Download ZIP** contains the entire repository.
+1. Download the [English ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) or [Chinese ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true). Leave it zipped. GitHub’s **Code → Download ZIP** downloads the full source tree.
+2. Open **Edit → Preferences → Add-ons**. In Blender 2.80 click **Install…** as shown below. In Blender 4.3 and later choose **▼ → Install from Disk…**.
+3. Select the package, search for `Bone Names` and enable **MMD → XPS | Bone Names**.
+
+| Blender 2.80 · Edit → Preferences | Add-ons → Install… |
+| --- | --- |
+| ![Preferences in the Blender Edit menu](docs/images/blender-preferences.png) | ![Install button in the Add-ons tab](docs/images/blender-install.png) |
+
+**Install only one language edition.** Both use the `xps_bone_names` folder and produce the same bone names. To switch languages or upgrade, save your work, remove the old edition and restart Blender before installing the new one.
 
 ### 2. Import the MMD model
 
@@ -29,12 +60,14 @@ If your model is already in Blender, continue to step 3. Otherwise, choose one i
 
 ### 3. Preview and edit names
 
-Select the armature in Object or Pose Mode. In the 3D Viewport, press **N** and choose **XPS Names → Preview Bone Names**. If front and back are reversed, enable **Set Forward Axis**, choose an armature-local axis and preview again **before editing**. A new preview clears edits, imported names and checkmarks.
+1. Select the armature in Object or Pose Mode. In the 3D Viewport, press **N** and choose **XPS Names → Preview Bone Names**.
+2. Check front and back before editing. If they are reversed, enable **Set Forward Axis**, select an armature-local axis and preview again. **A new preview clears manual edits, imported names and checkmarks.**
+3. Review **Named** and **Unnamed**. A question mark means the bone has no target. Once you assign a name, the bone moves to **Named**.
 
 | Task | Action |
 | --- | --- |
 | Locate a bone | Click its original or target name to highlight it in Pose Mode. **Restore Armature Display** resets temporary visibility changes. |
-| Rename one bone | Edit **Target Name**. A blank target appears under **Unnamed** with a question mark and keeps its original name on export. |
+| Rename one bone | Edit **Target Name**. Clear the field to keep the original name on export. |
 | Rename a chain | Select one bone, choose **Category → Wing** and click **Apply to Current Chain**. For a custom prefix, choose **Custom** and enter a name such as `aura flare`. Direction and numbering are automatic. |
 | Rename several chains | Under **Unnamed**, check one bone per chain, choose a category and click **Apply to Checked**. Drag down the checkbox column and hold at the last visible row to scroll. In Pose Mode you can also use **Apply to Selected Pose Chains**. |
 | Reset a chain | Choose **Keep Original Names** or **Restore Auto Detection**, then apply it to the chain. |
@@ -43,19 +76,11 @@ Chain selection stops at branches. If a checkbox is disabled, edit the target di
 
 ### 4. Create the copy and export XPS
 
-Check **Model Folder** and click **Create Export Copy**. If Blender cannot locate the model folder, select it when prompted. The add-on saves two TXT files and selects the copied armature and meshes in the new scene.
+1. Check **Model Folder** and click **Create Export Copy**. Choose the original model folder if prompted. The add-on saves two TXT files there and selects the copies in the new **XPS Export** scene.
+2. In Object Mode, keep the copied armature and at least one bound mesh selected. Check UVs and material nodes, then use the [XPS exporter](#requirements) under **File → Export → XNALara / XPS → XNALara/XPS Model**. The usual CATS **Export Model** command targets FBX.
+3. Enable **Export Only Selected**, set **File Format** to **XPS** and choose **V3**. Some exporters default to ASCII. Open the exported file in XPS and check the rig and textures.
 
-The usual CATS **Export Model** command targets FBX. To write `.xps`, install and enable one of these exporters.
-
-| Blender | Exporter release | ZIP to install |
-| --- | --- | --- |
-| 2.80 | [XPS Tools 2.0.2][xps28] | `XNALaraMesh.2.0.2.zip` |
-| 4.3.2, 4.5.18 LTS | [XNALara-io-Tools 1.4.7][xps4] | `XNALara-io-Tools.zip` |
-| 5.2.6 LTS, 5.3.1 | [XNALaraMesh-blenderNEW 5.3.1][xps5] | `io_xnalara.zip` |
-
-In Object Mode, keep the copied armature and at least one bound mesh selected. Choose **File → Export → XNALara / XPS → XNALara/XPS Model**. Enable **Export Only Selected**, set **File Format** to **XPS** and choose **V3**. Some exporters default to ASCII. Check UVs and material nodes before export, then inspect the rig and textures in the target application.
-
-The add-on prepares a static copy and leaves animation, IK, physics and texture conversion to other tools. If a bone loses its parent when you reimport in Blender 5.x, the [mayloglog reader][reader] can misread parent index 0. Check the file with another reader.
+The add-on prepares a static copy and leaves animation, IK, physics and texture conversion to other tools. If a bone appears to lose its parent on reimport in Blender 5.x, check the file with another reader. The [mayloglog reader][reader] can misinterpret parent index 0.
 
 ### Reuse a TXT mapping (optional)
 
@@ -69,23 +94,58 @@ Both line counts must match the armature’s bone count. The add-on matches by o
 
 ---
 
-## 插件能做什么
+## 项目简介
 
-XPS Bone Names 是一款 Blender 骨骼重命名插件，用于将 MMD 模型（`.pmx`、`.pmd`）转换为 XPS 时整理骨名。你可以先预览和修改命名建议，再生成独立的 `XPS Export` 场景。插件会复制骨架和绑定网格，同步修改骨名和顶点组。最后由 XPS 导出器写出 `.xps` 文件。
+**XPS Bone Names** 是一款 Blender 插件，用于批量重命名骨骼，方便把 MikuMikuDance 模型（`.pmx` 或 `.pmd`）转换为 XNALara/XPS 模型。导入模型后，你可以预览并调整骨名，再用改好名的副本导出 `.xps` 文件。原场景中的骨架和网格保持不变。
 
-## 为什么要重命名 MMD 骨骼
+**v0.3.7** · [中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true) · [英文版 ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) · [历史版本](packages/) · [项目结构](#project-structure--项目结构)
 
-同一根左肘骨，在不同模型里可能叫 `左ひじ` 或 `Elbow.L`。插件可以将它们统一为 `arm left elbow`。调整翅膀时，`wing left 1b` 表示角色左翼第一条骨链的第二节，对应的右翼骨骼是 `wing right 1b`。这样就能按名称找到两侧对应的骨骼，方便对称摆姿。
+## 使用条件
 
-插件结合原名、父子关系、空间位置和材质权重给出建议。遇到难以判断的骨骼，可以直接在视图中高亮定位，批量指定类别，再用 TXT 保存修改结果，方便下次复用。原场景保持不变。
+- 本插件已在下表列出的 **Blender** 版本中测试。
+- **MMD 模型** 可用 [CATS][cats-home] 或 [MMD Tools][mmd] 导入。已导入的模型可跳过这一步。生成导出副本时，至少要有一个网格通过 **骨架修改器** 绑定到所选骨架。
+- **XPS 导出器** 仅在写出 `.xps` 文件时需要。请按 Blender 版本选择安装包。
+
+| 已测试的 Blender 版本 | XPS 导出器发行页 | 应安装的 ZIP |
+| --- | --- | --- |
+| 2.80 | [XPS Tools 2.0.2][xps28] | `XNALaraMesh.2.0.2.zip` |
+| 4.3.2、4.5.18 LTS | [XNALara-io-Tools 1.4.7][xps4] | `XNALara-io-Tools.zip` |
+| 5.2.6 LTS、5.3.1 | [XNALaraMesh-blenderNEW 5.3.1][xps5] | `io_xnalara.zip` |
+
+## 插件会重命名哪些内容？
+
+插件根据原骨名、父子关系、关节位置和网格权重生成命名建议，供你在预览中核对。
+
+- 对于 **人体骨骼**，不同模型中的 `左ひじ` 和 `Elbow.L` 都可以统一为 `arm left elbow`。
+- 对于 **服装和饰品骨骼**，插件会标出方向和编号。例如，`skirt left front 1b` 表示角色左前方第一条裙摆骨链的第二节。类别判断有误时，可以一次修改整条骨链。
+- 创建 `XPS Export` 场景时，插件会同步重命名副本中的骨骼和 **对应的顶点组**。未填写目标名的骨骼保留原名。
+
+下图来自 [PMX to XPS Bone Renamer][reference]，展示了改名前后在 Blender 和 XPS 中的显示效果。v0.3.7 生成的骨名中，单词与编号的顺序可能与图中不同。
+
+| 重命名前 | 重命名后 |
+| --- | --- |
+| ![Blender 大纲视图中按数字编号的裙摆骨骼](docs/images/blender-before.png) | ![Blender 大纲视图中标出方向和位置的裙摆骨骼](docs/images/blender-after.png) |
+| ![XPS 中分散显示的肘部和手指骨骼](docs/images/xps-before.png) | ![XPS 中按名称分组显示的手臂和手指骨骼](docs/images/xps-after.png) |
+
+## 为什么要重命名 MMD 骨骼？
+
+仅看编号，很难判断一根骨骼会带动裙摆的哪一部分。统一名称后，XPS 可以按共同前缀将相关骨骼分组。给双翼摆姿势时，找到 `wing left 1b`，就能按相同的编号找到另一侧的 `wing right 1b`。
+
+尾巴紧贴裙摆时，插件可能把它识别成后侧裙摆。点击骨名就能在视图中高亮对应骨骼，核对后可修改整条链的类别。保留生成副本时写出的两份 TXT 文件，下次处理同一套骨架时就能复用这些修改。
 
 ## 如何使用
 
 ### 1. 安装插件
 
-1. 下载[中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true)，无需解压。两个语言版本共用 `xps_bone_names` 目录，生成的骨名一致，**只需安装一个版本**。升级或切换语言时，先保存工程，移除旧版并重启 Blender。
-2. 打开 **编辑 → 偏好设置 → 插件**。Blender 2.80 点击 **安装…**，Blender 4.3 及以上版本点击 **▼ → 从磁盘安装…**。
-3. 选择安装包，搜索 `Bone Names`，启用 **MMD → XPS | Bone Names**。GitHub 的 **Code → Download ZIP** 下载的是整个仓库的源码。
+1. 下载[中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true) 或[英文版 ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true)，无需解压。GitHub 的 **Code → Download ZIP** 下载的是整个仓库的源码。
+2. 打开 **编辑 → 偏好设置 → 插件**。Blender 2.80 点击下图的 **安装…**，Blender 4.3 及以上版本选择 **▼ → 从磁盘安装…**。
+3. 选择安装包，搜索 `Bone Names`，启用 **MMD → XPS | Bone Names**。
+
+| Blender 2.80 · 编辑 → 偏好设置 | 插件 → 安装… |
+| --- | --- |
+| ![Blender 编辑菜单中的偏好设置](docs/images/blender-preferences.png) | ![插件选项卡顶部的安装按钮](docs/images/blender-install.png) |
+
+**两个语言版本只需安装一个。** 两者共用 `xps_bone_names` 目录，生成的骨名一致。升级或切换语言时，先保存工程，移除旧版并重启 Blender，再安装所选版本。
 
 ### 2. 导入 MMD 模型
 
@@ -96,12 +156,14 @@ XPS Bone Names 是一款 Blender 骨骼重命名插件，用于将 MMD 模型（
 
 ### 3. 预览和修改骨名
 
-在物体或姿态模式下选中骨架，在 3D 视图按 **N**，打开 **XPS Names → 预览骨名**。如果前后方向颠倒，请在编辑前勾选 **手动指定前方**，选择骨架局部坐标轴后重新预览。**重新预览会清除手工修改、TXT 导入结果和勾选。**
+1. 在物体或姿态模式下选中骨架，在 3D 视图按 **N**，打开 **XPS Names → 预览骨名**。
+2. 先核对模型的前后方向。如果方向颠倒，勾选 **手动指定前方**，选择骨架局部坐标轴后重新预览。**重新预览会清除手工修改、TXT 导入结果和勾选。**
+3. 分别查看 **已命名** 和 **未命名**。问号表示尚未指定目标名。填写目标名或应用类别后，获得新名称的骨骼会移到 **已命名**。
 
 | 想做的操作 | 使用方法 |
 | --- | --- |
 | 定位骨骼 | 点击原名或目标名，在姿态模式中高亮对应骨骼。点击 **恢复骨架显示** 可还原临时可见性设置。 |
-| 修改单根骨骼 | 直接编辑 **目标名**。留空时该骨骼会移到 **未命名**，左侧显示问号，导出时保留原名。 |
+| 修改单根骨骼 | 直接编辑 **目标名**。清空目标名即可在导出时保留原名。 |
 | 修改整条骨链 | 选中其中一节，选择 **类别 → 翅膀**，点击 **应用到列表当前链**。也可选择 **自定义** 并输入 `aura flare` 等前缀，插件自动添加方向和编号。 |
 | 批量修改多条骨链 | 在 **未命名** 中每条链勾选一节，选好类别后点击 **应用到勾选项**。沿复选框拖到末行并停留可自动下滚。也可在姿态模式中多选骨骼，点击 **应用到姿态选中链**。 |
 | 重置骨链 | 选择 **保留原名** 或 **恢复自动判断**，再应用到对应骨链。 |
@@ -110,17 +172,9 @@ XPS Bone Names 是一款 Blender 骨骼重命名插件，用于将 MMD 模型（
 
 ### 4. 生成副本并导出 XPS
 
-核对 **模型原目录**，点击 **生成导出副本**。若未能自动定位目录，按提示选择模型所在文件夹。插件会保存两份 TXT，切换到新场景并选中副本的骨架和网格。
-
-CATS 的常规 **Export Model** 命令面向 FBX。要写出 `.xps` 文件，请根据 Blender 版本安装并启用一个 XPS 导出器。
-
-| Blender | 导出器发行页 | 应安装的 ZIP |
-| --- | --- | --- |
-| 2.80 | [XPS Tools 2.0.2][xps28] | `XNALaraMesh.2.0.2.zip` |
-| 4.3.2、4.5.18 LTS | [XNALara-io-Tools 1.4.7][xps4] | `XNALara-io-Tools.zip` |
-| 5.2.6 LTS、5.3.1 | [XNALaraMesh-blenderNEW 5.3.1][xps5] | `io_xnalara.zip` |
-
-在物体模式下，保持副本的骨架和至少一个绑定网格处于选中状态。打开 **文件 → 导出 → XNALara / XPS → XNALara/XPS Model**，勾选 **Export Only Selected**，将 **File Format** 设为 **XPS**，选择 **V3**。部分导出器默认选中 ASCII。导出前检查 UV 和材质节点，导出后在目标程序中检查骨骼与贴图。
+1. 核对 **模型原目录**，点击 **生成导出副本**。若未能自动定位目录，按提示选择模型所在文件夹。插件会在该目录保存两份 TXT，切换到 **XPS Export** 场景并选中副本的骨架和网格。
+2. 在物体模式下，保持副本的骨架和至少一个绑定网格处于选中状态。检查 UV 和材质节点后，打开 **文件 → 导出 → XNALara / XPS → XNALara/XPS Model**。如果找不到该菜单，请确认已启用 [XPS 导出器](#使用条件)。CATS 的常规 **Export Model** 命令用于导出 FBX。
+3. 勾选 **Export Only Selected**，将 **File Format** 设为 **XPS**，选择 **V3**。部分导出器默认选中 ASCII。导出后，在 XPS 中打开文件，检查骨骼与贴图。
 
 插件生成静态副本，不转换动画、IK、物理或贴图。若在 Blender 5.x 回读时发现父骨丢失，可换一个读取器核对。[mayloglog 读取器][reader] 可能将父骨编号 0 误读为无父骨。
 
@@ -155,6 +209,7 @@ The Blender add-on lives in [`xps_bone_names/`](xps_bone_names/). Start with `ui
 | [`i18n.py`](xps_bone_names/i18n.py) | Selects bilingual labels and translates planner notes | `tr()` 选择界面文案，`explain()` 翻译命名原因，骨名本身保持不变 |
 | [`tests/`](tests/) | Naming, TXT and language tests. `fixture.py` builds a sample rig for `blender_smoke.py` | 命名、TXT 和双语用例。`fixture.py` 提供测试骨架，`blender_smoke.py` 操作 Blender 插件 |
 | [`build.py`](build.py) · [`packages/`](packages/) | Builds both ZIPs in `dist/`. Published archives live in `packages/` | 打包脚本将两个 ZIP 写入 `dist/`，仓库下载链接指向 `packages/` 下的发布包 |
+| [`docs/images/`](docs/images/) | Bone lists and Blender installation screenshots from [PMX to XPS Bone Renamer][reference] | 参考项目的骨名对比图和 Blender 安装截图 |
 | [`pyproject.toml`](pyproject.toml) | Ruff and mypy settings | 代码风格和类型检查配置 |
 
 **Preview / 预览** — `xpn.scan` → `scene.extract()` → `planning.plan()` → `ui.py`
@@ -165,6 +220,7 @@ The preview sorts rows for display. TXT files follow the source armature order. 
 
 预览列表会重新排序，TXT 则沿用原骨架顺序。维护导入和批量编辑逻辑时，请用原骨名匹配记录，避免按列表行号错配。
 
+[reference]: https://github.com/AaronZhang16/PMX-to-XPS-Bone-Renamer
 [cats-home]: https://github.com/absolute-quantum/cats-blender-plugin
 [cats]: https://github.com/absolute-quantum/cats-blender-plugin/releases
 [cats-new]: https://git.neoneko.org/NeoNeko/Cats-Blender-Plugin/releases
