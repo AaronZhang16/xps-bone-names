@@ -43,11 +43,14 @@ When a tail hangs close to a skirt, the add-on may classify it as another skirt 
 
 1. Download the [English ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true) or [Chinese ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true). Leave it zipped. GitHub’s **Code → Download ZIP** downloads the full source tree.
 2. Open **Edit → Preferences → Add-ons**. In Blender 2.80 click **Install…** as shown below. In Blender 4.3 and later choose **▼ → Install from Disk…**.
-3. Select the package, search for `Bone Names` and enable **MMD → XPS | Bone Names**.
+3. Select the v0.3.7 ZIP in the file list. The screenshot shows an old `0.3.4` filename in the text field. Check that it updates to the ZIP you selected, then click **Install Add-on from File…** in Blender 2.80.
+4. Search for `Bone Names` and check **MMD → XPS | Bone Names** to enable it.
 
 | Blender 2.80 · Edit → Preferences | Add-ons → Install… |
 | --- | --- |
 | ![Preferences in the Blender Edit menu](docs/images/blender-preferences.png) | ![Install button in the Add-ons tab](docs/images/blender-install.png) |
+| **Select the ZIP and confirm** | **Enable the add-on** |
+| ![Blender file browser showing the v0.3.7 English ZIP and the Install Add-on from File button](docs/images/install-zip.webp) | ![Checked MMD → XPS Bone Names entry in Blender Preferences](docs/images/enable-addon.webp) |
 
 **Install only one language edition.** Both use the `xps_bone_names` folder and produce the same bone names. To switch languages or upgrade, save your work, remove the old edition and restart Blender before installing the new one.
 
@@ -61,18 +64,26 @@ If your model is already in Blender, continue to step 3. Otherwise, choose one i
 ### 3. Preview and edit names
 
 1. Select the armature in Object or Pose Mode. In the 3D Viewport, press **N** and choose **XPS Names → Preview Bone Names**.
+
+   ![XPS Bone Names panel with Preview Bone Names and Set Forward Axis](docs/images/preview-bone-names.webp)
+
 2. Check front and back before editing. If they are reversed, enable **Set Forward Axis**, select an armature-local axis and preview again. **A new preview clears manual edits, imported names and checkmarks.**
-3. Review **Named** and **Unnamed**. A question mark means the bone has no target. Once you assign a name, the bone moves to **Named**.
+3. Review **Named** to check the suggestions. Open **Unnamed** to find bones marked with a question mark.
+
+| Named · Review a hair chain | Unnamed · Assign a category to several wing chains |
+| --- | --- |
+| ![Named tab with suggested hair names and the target name field](docs/images/named-bones.webp) | ![Unnamed tab with wing bones checked and Wing highlighted in the category menu](docs/images/unnamed-wing-chains.webp) |
+| Select a row to check the original and proposed names. The first bone here has the target `hair center 1a`. | Check one bone per chain, choose **Category → Wing**, then click **Apply to Checked**. Bones with new names move to **Named**. |
 
 | Task | Action |
 | --- | --- |
 | Locate a bone | Click its original or target name to highlight it in Pose Mode. **Restore Armature Display** resets temporary visibility changes. |
 | Rename one bone | Edit **Target Name**. Clear the field to keep the original name on export. |
 | Rename a chain | Select one bone, choose **Category → Wing** and click **Apply to Current Chain**. For a custom prefix, choose **Custom** and enter a name such as `aura flare`. Direction and numbering are automatic. |
-| Rename several chains | Under **Unnamed**, check one bone per chain, choose a category and click **Apply to Checked**. Drag down the checkbox column and hold at the last visible row to scroll. In Pose Mode you can also use **Apply to Selected Pose Chains**. |
+| Rename several chains | Drag down the checkbox column in **Unnamed** and hold at the last visible row to scroll. Choose a category and click **Apply to Checked**. In Pose Mode you can also use **Apply to Selected Pose Chains**. |
 | Reset a chain | Choose **Keep Original Names** or **Restore Auto Detection**, then apply it to the chain. |
 
-Chain selection stops at branches. If a checkbox is disabled, edit the target directly.
+A category change affects the whole chain up to a branch. Check the warning about already named bones before applying. If a checkbox is disabled, edit the target directly.
 
 ### 4. Create the copy and export XPS
 
@@ -139,11 +150,14 @@ Both line counts must match the armature’s bone count. The add-on matches by o
 
 1. 下载[中文版 ZIP](packages/xps_bone_names-0.3.7-zh_CN.zip?raw=true) 或[英文版 ZIP](packages/xps_bone_names-0.3.7-en.zip?raw=true)，无需解压。GitHub 的 **Code → Download ZIP** 下载的是整个仓库的源码。
 2. 打开 **编辑 → 偏好设置 → 插件**。Blender 2.80 点击下图的 **安装…**，Blender 4.3 及以上版本选择 **▼ → 从磁盘安装…**。
-3. 选择安装包，搜索 `Bone Names`，启用 **MMD → XPS | Bone Names**。
+3. 在文件列表中选中 v0.3.7 的 ZIP。截图中的文件名输入框还显示旧版 `0.3.4`，请确认文件名已更新为所选安装包。Blender 2.80 点击 **Install Add-on from File…** 完成安装。
+4. 搜索 `Bone Names`，勾选 **MMD → XPS | Bone Names** 启用插件。
 
 | Blender 2.80 · 编辑 → 偏好设置 | 插件 → 安装… |
 | --- | --- |
 | ![Blender 编辑菜单中的偏好设置](docs/images/blender-preferences.png) | ![插件选项卡顶部的安装按钮](docs/images/blender-install.png) |
+| **选择 ZIP 并确认安装** | **勾选并启用插件** |
+| ![Blender 文件列表中的 v0.3.7 英文版安装包与右上角安装按钮](docs/images/install-zip.webp) | ![偏好设置中已勾选的 MMD → XPS Bone Names 插件](docs/images/enable-addon.webp) |
 
 **两个语言版本只需安装一个。** 两者共用 `xps_bone_names` 目录，生成的骨名一致。升级或切换语言时，先保存工程，移除旧版并重启 Blender，再安装所选版本。
 
@@ -156,19 +170,27 @@ Both line counts must match the armature’s bone count. The add-on matches by o
 
 ### 3. 预览和修改骨名
 
-1. 在物体或姿态模式下选中骨架，在 3D 视图按 **N**，打开 **XPS Names → 预览骨名**。
+1. 在物体或姿态模式下选中骨架，在 3D 视图按 **N**，打开 **XPS Names → 预览骨名**。下图展示英文界面中的 **Preview Bone Names** 按钮。
+
+   ![XPS Bone Names 面板中的预览骨名按钮和手动指定前方选项](docs/images/preview-bone-names.webp)
+
 2. 先核对模型的前后方向。如果方向颠倒，勾选 **手动指定前方**，选择骨架局部坐标轴后重新预览。**重新预览会清除手工修改、TXT 导入结果和勾选。**
-3. 分别查看 **已命名** 和 **未命名**。问号表示尚未指定目标名。填写目标名或应用类别后，获得新名称的骨骼会移到 **已命名**。
+3. 在 **已命名（Named）** 中核对命名建议。切换到 **未命名（Unnamed）**，查看带问号、尚未指定目标名的骨骼。
+
+| 已命名 · 核对头发骨链 | 未命名 · 批量指定翅膀骨链 |
+| --- | --- |
+| ![已命名列表中的头发骨骼及其目标名](docs/images/named-bones.webp) | ![未命名列表中已勾选多根翅膀骨骼，类别菜单高亮 Wing](docs/images/unnamed-wing-chains.webp) |
+| 选中一行即可对照原名和目标名。图中第一根骨骼的目标名为 `hair center 1a`。 | 每条链勾选一节，选择 **类别 → 翅膀（Wing）**，再点击 **应用到勾选项**。获得新名称的骨骼会移到 **已命名**。 |
 
 | 想做的操作 | 使用方法 |
 | --- | --- |
 | 定位骨骼 | 点击原名或目标名，在姿态模式中高亮对应骨骼。点击 **恢复骨架显示** 可还原临时可见性设置。 |
 | 修改单根骨骼 | 直接编辑 **目标名**。清空目标名即可在导出时保留原名。 |
 | 修改整条骨链 | 选中其中一节，选择 **类别 → 翅膀**，点击 **应用到列表当前链**。也可选择 **自定义** 并输入 `aura flare` 等前缀，插件自动添加方向和编号。 |
-| 批量修改多条骨链 | 在 **未命名** 中每条链勾选一节，选好类别后点击 **应用到勾选项**。沿复选框拖到末行并停留可自动下滚。也可在姿态模式中多选骨骼，点击 **应用到姿态选中链**。 |
+| 批量修改多条骨链 | 在 **未命名** 中沿复选框拖选，在末行停留可自动下滚。选好类别后点击 **应用到勾选项**。也可在姿态模式中多选骨骼，点击 **应用到姿态选中链**。 |
 | 重置骨链 | 选择 **保留原名** 或 **恢复自动判断**，再应用到对应骨链。 |
 
-整链处理会在分叉处停止。若复选框为灰色，仍可直接填写目标名。
+指定类别会更新整条骨链，遇到分叉时停止。应用前请留意面板提示，确认同一条链上已有名称的骨骼是否需要一起修改。若复选框为灰色，仍可直接填写目标名。
 
 ### 4. 生成副本并导出 XPS
 
@@ -209,7 +231,7 @@ The Blender add-on lives in [`xps_bone_names/`](xps_bone_names/). Start with `ui
 | [`i18n.py`](xps_bone_names/i18n.py) | Selects bilingual labels and translates planner notes | `tr()` 选择界面文案，`explain()` 翻译命名原因，骨名本身保持不变 |
 | [`tests/`](tests/) | Naming, TXT and language tests. `fixture.py` builds a sample rig for `blender_smoke.py` | 命名、TXT 和双语用例。`fixture.py` 提供测试骨架，`blender_smoke.py` 操作 Blender 插件 |
 | [`build.py`](build.py) · [`packages/`](packages/) | Builds both ZIPs in `dist/`. Published archives live in `packages/` | 打包脚本将两个 ZIP 写入 `dist/`，仓库下载链接指向 `packages/` 下的发布包 |
-| [`docs/images/`](docs/images/) | Bone lists and Blender installation screenshots from [PMX to XPS Bone Renamer][reference] | 参考项目的骨名对比图和 Blender 安装截图 |
+| [`docs/images/`](docs/images/) | v0.3.7 screenshots (WebP) and examples from [PMX to XPS Bone Renamer][reference] (PNG) | WebP 为本插件的安装和操作截图，PNG 为参考项目的骨名对比图和安装示例 |
 | [`pyproject.toml`](pyproject.toml) | Ruff and mypy settings | 代码风格和类型检查配置 |
 
 **Preview / 预览** — `xpn.scan` → `scene.extract()` → `planning.plan()` → `ui.py`
