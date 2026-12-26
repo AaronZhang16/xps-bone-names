@@ -14,5 +14,11 @@ indent-style = "space"
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["xps_bone_names/aliases.py", "xps_bone_names/planning.py", "xps_bone_names/categories.py", "xps_bone_names/text_map.py"]
+files = [
+    "xps_bone_names/aliases.py",
+    "xps_bone_names/planning.py",
+    "xps_bone_names/categories.py",
+    "xps_bone_names/text_map.py",
+    "xps_bone_names/i18n.py",
+]
 follow_imports = "silent"

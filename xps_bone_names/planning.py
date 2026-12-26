@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Sequence
 from xps_bone_names.aliases import ALIASES, key
 from xps_bone_names.categories import MAX_NAME_BYTES, PANELS, UNCLASSIFIED, Bones, Segment, classify
 from xps_bone_names.categories import Bone as Bone
+from xps_bone_names.i18n import tr
 
 SPECIAL = re.compile(r"捩|ねじ|捻|twist|^[左右](?:足|ひざ|膝|足首)d$|ik|補助|辅助|cancel|キャンセル|足先ex")
 LEG_DRIVER = re.compile(r"^[左右](?:足|ひざ|膝|足首)d$")
@@ -72,7 +73,7 @@ class _Chain:
 def _components(*vectors: Vector) -> Iterator[tuple[float, ...]]:
     """Reject incomplete coordinates before zip can silently truncate them."""
     if any(len(vector) != 3 for vector in vectors):
-        raise ValueError("骨骼坐标必须包含 XYZ 三个分量")
+        raise ValueError(tr("骨骼坐标必须包含 XYZ 三个分量", "Bone coordinates must include all XYZ components"))
     return zip(*vectors)
 
 
@@ -99,7 +100,7 @@ def _mean(vectors: Sequence[Vector]) -> Vector:
 def _unit(vector: Vector) -> Vector:
     length = _length(vector)
     if length < 1e-8:
-        raise ValueError("关键点重合，无法建立角色坐标系")
+        raise ValueError(tr("关键点重合，无法建立角色坐标系", "Overlapping landmarks prevent axis detection"))
     return _scale(vector, 1 / length)
 
 
@@ -112,7 +113,7 @@ def _frame(known: Bones, forward: str) -> _Frame:
 
     def position(name: str) -> Vector:
         if name not in known:
-            raise ValueError("缺少唯一的 " + name)
+            raise ValueError(tr("缺少唯一的 ", "Missing or ambiguous bone  ") + name)
         head: Vector = known[name]["head"]
         return head
 
@@ -132,7 +133,12 @@ def _frame(known: Bones, forward: str) -> _Frame:
         if left_name in known and right_name in known:
             span = _subtract(position(left_name), position(right_name))
             if _length(span) > 1e-7 and _dot(_unit(span), lateral) < 0.45:
-                raise ValueError("髋部、肩部或眼睛左右标记冲突，需复核")
+                raise ValueError(
+                    tr(
+                        "髋部、肩部或眼睛左右标记冲突，需复核",
+                        "Check conflicting left and right labels on hips, shoulders or eyes",
+                    )
+                )
 
     def project(vector: Vector) -> Vector:
         return _project_off(_project_off(vector, up), lateral)
@@ -141,7 +147,7 @@ def _frame(known: Bones, forward: str) -> _Frame:
         sign = 1 if forward[0] == "+" else -1
         front = project(tuple(sign if forward[1] == axis else 0 for axis in "XYZ"))
         if _length(front) < 0.5:
-            raise ValueError("指定前方与骨架正面不符")
+            raise ValueError(tr("指定前方与骨架正面不符", "The forward axis conflicts with the armature orientation"))
         return _Frame(center, lateral, _unit(front), up, height)
 
     offsets = []
@@ -297,7 +303,12 @@ def _name_pair(pair: list[_Chain], number: int, prefix: str) -> None:
             issues = notes if bone.get("weight") else [*notes, "无直接权重"]
             target = base + suffix(depth)
             if len(target.encode("utf-8")) > MAX_NAME_BYTES:
-                raise ValueError(f"生成的骨名超过 {MAX_NAME_BYTES} 字节，请缩短自定义类别")
+                raise ValueError(
+                    tr(
+                        "生成的骨名超过 {} 字节，请缩短自定义类别",
+                        "Generated name exceeds {} bytes. Shorten the custom category",
+                    ).format(MAX_NAME_BYTES)
+                )
             bone.update(
                 target=target,
                 chain=base,
@@ -490,7 +501,12 @@ def plan(
         else:
             summary["frame"] = {"center": frame.center, "left": frame.left, "front": frame.front, "up": frame.up}
             if not frame.front_known and any(s.category in PANELS for s in segments):
-                warnings.append("脚尖与眼部朝向缺失或冲突，请指定骨架局部前方")
+                warnings.append(
+                    tr(
+                        "脚尖与眼部朝向缺失或冲突，请指定骨架局部前方",
+                        "Cannot infer forward from toes or eyes. Set the forward axis",
+                    )
+                )
         if warnings:
             for segment in segments:
                 if segment.category in PANELS:
@@ -498,7 +514,12 @@ def plan(
                         bone["reason"] = warnings[0]
         _name_segments(segments, frame)
     else:
-        warnings.append("未识别附件，可在姿态模式选一节指定整链类别")
+        warnings.append(
+            tr(
+                "未识别附件，可在姿态模式选一节指定整链类别",
+                "No accessories detected. Select a bone in Pose Mode to classify its chain",
+            )
+        )
     proposed = _resolve_targets(rows)
     summary["categories"] = dict(Counter(row["category"] for row in rows.values() if row["chain"] and row["target"]))
     summary.update(total=len(rows), proposed=proposed, review=sum(row["status"] == "review" for row in rows.values()))

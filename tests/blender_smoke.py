@@ -14,6 +14,24 @@ from bpy.types import Object
 from mathutils import Vector
 
 
+def _expected(chinese: str, english: str) -> str:
+    return english if import_module("xps_bone_names").LANGUAGE == "en" else chinese
+
+
+def _check_language(state: bpy.types.PropertyGroup) -> None:
+    addon = import_module("xps_bone_names")
+    assert addon.LANGUAGE in {"zh_CN", "en"}
+    assert addon.ui.XPN_OT_Scan.bl_label == _expected("预览骨名", "Preview Bone Names")
+    assert addon.ui.XPN_OT_Build.bl_label == _expected("生成导出副本", "Create Export Copy")
+    assert addon.ui.XPN_OT_LoadTxt.bl_label == _expected("导入 TXT 到预览", "Load TXT into Preview")
+    assert state.bl_rna.properties["output_dir"].name == _expected("模型原目录", "Model Folder")
+    assert state.bl_rna.properties["view"].enum_items["UNNAMED"].name == _expected("未命名", "Unnamed")
+    rows = {item.src: item for item in state.items}
+    assert rows["左腕"].note == _expected("人体别名", "Body bone alias")
+    assert rows["q01_0"].note.startswith(_expected("裙摆材质", "Skirt material"))
+    print("PASS localized operators, properties, categories and preview notes", addon.LANGUAGE)
+
+
 def _weights(mesh: Object) -> list[list[tuple[int, float]]]:
     return [[(group.group, group.weight) for group in vertex.groups] for vertex in mesh.data.vertices]
 
@@ -261,7 +279,11 @@ def _check_batch(state: bpy.types.PropertyGroup) -> None:
     ui = import_module("xps_bone_names.ui")
     ui.XPN_PT_Names.draw(SimpleNamespace(layout=layout), bpy.context)
     button = layout.box.return_value.operator
-    button.assert_called_once_with("xpn.cloth", text="应用到勾选项（3 根 / 2 条链）", icon="CHECKBOX_HLT")
+    button.assert_called_once_with(
+        "xpn.cloth",
+        text=_expected("应用到勾选项（3 根 / 2 条链）", "Apply to Checked (3 bones / 2 chains)"),
+        icon="CHECKBOX_HLT",
+    )
     assert button.return_value.from_checked is True
     assert bpy.ops.xpn.cloth(from_checked=True) == {"FINISHED"}
     assert state.view == "NAMED"
@@ -284,7 +306,7 @@ def _check_categories(rig: Object, skirt: Object) -> None:
     state = context.window_manager.xpn
     rows = {row.src: row for row in state.items}
     codes = state.bl_rna.properties["prefix"].enum_items
-    assert codes["wing"].name == "翅膀" and codes["custom"].name == "自定义"
+    assert codes["wing"].name == _expected("翅膀", "Wing") and codes["custom"].name == _expected("自定义", "Custom")
     state.view = "UNNAMED"
     state.prefix = "wing"
     rows["q01_1"].checked = rows["q07_1"].checked = True
@@ -357,12 +379,12 @@ def _check_txt(rig: Object, folder: Path) -> None:
     old, new = Path(state.before_path), Path(state.after_path)
     old.write_bytes(before.read_bytes())
     new.write_text("just one name\n", encoding="utf-8")
-    _reject(bpy.ops.xpn.load_txt, "数量不一致")
+    _reject(bpy.ops.xpn.load_txt, _expected("数量不一致", "Bone count mismatch"))
     old.write_text("just one bone\n", encoding="utf-8")
-    _reject(bpy.ops.xpn.load_txt, "数量不一致")
+    _reject(bpy.ops.xpn.load_txt, _expected("数量不一致", "Bone count mismatch"))
     old.write_bytes(before.read_bytes())
     new.write_text("duplicate\n" * len(names), encoding="utf-8")
-    _reject(bpy.ops.xpn.load_txt, "目标名重复")
+    _reject(bpy.ops.xpn.load_txt, _expected("目标名重复", "Duplicate target name"))
     assert rows["頭"].dest == "keep this edit"
 
     # Both files may be reordered together. Swaps must work regardless of Blender's collection order.
@@ -383,9 +405,9 @@ def _check_txt(rig: Object, folder: Path) -> None:
 
     scene_count = len(bpy.data.scenes)
     with patch("xps_bone_names.scene.write_pair", side_effect=PermissionError("test")):
-        _reject(bpy.ops.xpn.build, "无法写入 TXT")
+        _reject(bpy.ops.xpn.build, _expected("无法写入 TXT", "Cannot write TXT files"))
     state.output_dir = ""
-    _reject(bpy.ops.xpn.build, "请选择模型原目录")
+    _reject(bpy.ops.xpn.build, _expected("请选择模型原目录", "Choose the model folder"))
     # A missing importer path prompts for the model directory in interactive use.
     ui = import_module("xps_bone_names.ui")
     selector = Mock(xpn=state)
@@ -425,6 +447,7 @@ def _run_checks(rig: Object, skirt: Object, folder: Path) -> None:
     scene = context.scene
     state = context.window_manager.xpn
     assert bpy.ops.xpn.scan() == {"FINISHED"}
+    _check_language(state)
     assert state.output_dir and Path(state.output_dir) == folder
     _check_view("NAMED", 49)
     state.view = "UNNAMED"
@@ -508,7 +531,7 @@ def _run_checks(rig: Object, skirt: Object, folder: Path) -> None:
         result = bpy.ops.xpn.build()
     except RuntimeError as error:
         # Blender turns an operator's ERROR report into an exception in Python.
-        assert "重复" in str(error), str(error)
+        assert _expected("重复", "Duplicate target name") in str(error), str(error)
     else:
         assert result == {"CANCELLED"}
     assert len(bpy.data.scenes) == scene_count and context.scene == scene
@@ -526,7 +549,7 @@ def _run_checks(rig: Object, skirt: Object, folder: Path) -> None:
         try:
             result = operator()
         except RuntimeError as error:
-            assert "层级" in str(error), str(error)
+            assert _expected("层级", "hierarchy") in str(error), str(error)
         else:
             assert result == {"CANCELLED"}
     assert len(bpy.data.scenes) == scene_count and context.scene == scene
@@ -545,6 +568,8 @@ def main() -> None:
     sys.path[:0] = [str(source), str(directory)]
     addon = import_module("xps_bone_names")
     assert source in Path(addon.__file__).parents, "Loaded a different installation"
+    if source.suffix == ".zip":
+        assert source.stem.endswith("-" + addon.LANGUAGE), "The archive and interface languages differ"
     addon.register()
     try:
         _run(*import_module("fixture").make_fixture())

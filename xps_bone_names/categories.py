@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Dict
 
 from xps_bone_names.aliases import ALIASES, key
+from xps_bone_names.i18n import tr
 
 Bone = Dict[str, Any]
 Bones = Dict[str, Bone]
@@ -16,19 +17,19 @@ Bones = Dict[str, Bone]
 UNCLASSIFIED = "未分类"
 MAX_NAME_BYTES = 63  # Blender 2.80 bone and vertex group names, excluding the terminator.
 CATEGORIES = {
-    "skirt": "裙摆",
-    "skirt outer": "外层裙摆",
-    "skirt inner": "内层裙摆",
-    "tail": "尾巴",
-    "head ribbon": "头部飘带",
-    "arm ribbon": "手臂飘带",
-    "hair": "头发",
-    "ear": "耳朵",
-    "ornament": "挂饰",
-    "ribbon": "其他飘带",
-    "coat": "外套",
-    "cape": "披风",
-    "wing": "翅膀",
+    "skirt": tr("裙摆", "Skirt"),
+    "skirt outer": tr("外层裙摆", "Outer Skirt"),
+    "skirt inner": tr("内层裙摆", "Inner Skirt"),
+    "tail": tr("尾巴", "Tail"),
+    "head ribbon": tr("头部飘带", "Head Ribbon"),
+    "arm ribbon": tr("手臂飘带", "Arm Ribbon"),
+    "hair": tr("头发", "Hair"),
+    "ear": tr("耳朵", "Ear"),
+    "ornament": tr("挂饰", "Ornament"),
+    "ribbon": tr("其他飘带", "Other Ribbon"),
+    "coat": tr("外套", "Coat"),
+    "cape": tr("披风", "Cape"),
+    "wing": tr("翅膀", "Wing"),
 }
 PANELS = {"skirt", "skirt outer", "skirt inner", "coat", "cape"}
 
@@ -48,16 +49,25 @@ HELPER = re.compile(r"錘|锤|ダミー|dummy|end$|tip$|先$|rigidbody|^mmd(?:he
 def custom_category(value: str) -> str:
     """Normalize one accessory prefix. Directions and numbering come from the planner."""
     if ":" in value or any(not char.isprintable() and not char.isspace() for char in value):
-        raise ValueError("自定义类别不能包含冒号或控制字符")
+        raise ValueError(
+            tr("自定义类别不能包含冒号或控制字符", "Remove colons and control characters from the custom category")
+        )
     name = " ".join(value.split()).lower()
     if not name:
-        raise ValueError("请输入自定义类别")
+        raise ValueError(tr("请输入自定义类别", "Enter a custom category"))
     if name in {"keep", "auto", "custom"}:
-        raise ValueError("自定义类别不能使用保留字 " + name)
+        raise ValueError(tr("自定义类别不能使用保留字 ", "Reserved category name  ") + name)
     if name in CATEGORIES:
-        raise ValueError(f"已有该类别，请直接选择「{CATEGORIES[name]}」")
+        raise ValueError(
+            tr("已有该类别，请直接选择「{}」", "Choose the existing category “{}” instead").format(CATEGORIES[name])
+        )
     if re.search(r"\b(left|right|center)\b", name):
-        raise ValueError("方向由插件自动添加，请从类别名中去掉 left、right 或 center")
+        raise ValueError(
+            tr(
+                "方向由插件自动添加，请从类别名中去掉 left、right 或 center",
+                "Remove left, right or center. Direction is added automatically",
+            )
+        )
     return name
 
 
@@ -193,7 +203,9 @@ def classify(rows: Bones, overrides: Mapping[str, str]) -> list[Segment]:
                 choice = overrides[row["name"]]
                 choices.add(choice if choice in CATEGORIES or choice == "keep" else custom_category(choice))
         if len(choices) > 1:
-            raise ValueError("同一条骨链指定了多个类别  " + root)
+            raise ValueError(
+                tr("同一条骨链指定了多个类别  ", "Multiple categories assigned to the same chain  ") + root
+            )
         manual = bool(choices)
         # Bridges keep the path connected but do not consume deforming segment letters.
         weighted = [bone for bone in path if bone.get("weight", 1) > 0]

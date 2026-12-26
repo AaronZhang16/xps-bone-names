@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional, Set
 import bpy
 from bpy.types import Context, Event, Operator
 
+from xps_bone_names.i18n import tr
+
 _drag: Optional["_Drag"] = None
 
 INTERVAL = 0.10
@@ -136,7 +138,7 @@ class XPN_OT_DragTick(Operator):
     """Read the current window event on each tick without intercepting native UI events."""
 
     bl_idname = "xpn.drag_tick"
-    bl_label = "拖选自动滚动"
+    bl_label = tr("拖选自动滚动", "Auto-scroll While Dragging")
     bl_options = {"INTERNAL"}
     start: bpy.props.IntProperty(default=-1, options={"SKIP_SAVE"})
 

@@ -7,6 +7,8 @@ from typing import Any
 import bpy
 from bpy.types import Context, PoseBone
 
+from xps_bone_names.i18n import tr
+
 
 def _selection_owner(pose: PoseBone) -> Any:
     # Blender 5.0 moved pose selection from the armature data to the object.
@@ -85,11 +87,11 @@ def focus_bone(state: Any, context: Context, name: str) -> None:
     """Make the original joint active without moving it or editing its rest position."""
     rig = state.rig
     if not rig.pose.bones.get(name):
-        raise ValueError("找不到原骨骼，请重新预览")
+        raise ValueError(tr("找不到原骨骼，请重新预览", "Source bone not found. Preview the names again"))
     if rig.mode == "OBJECT":
         rig.select_set(True)
         if bpy.ops.object.mode_set(mode="POSE") != {"FINISHED"}:
-            raise RuntimeError("无法进入姿态模式")
+            raise RuntimeError(tr("无法进入姿态模式", "Could not enter Pose Mode"))
     restore_display(state)
     pose = rig.pose.bones[name]
     _change(state, rig, "show_in_front", True)

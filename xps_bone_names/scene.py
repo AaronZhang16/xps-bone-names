@@ -12,6 +12,7 @@ import bpy
 from bpy.types import Bone, Object, Scene, VertexGroup
 from mathutils import Vector
 
+from xps_bone_names.i18n import tr
 from xps_bone_names.text_map import validate_targets, write_pair
 
 WEIGHT_EPSILON = 1e-6
@@ -28,10 +29,10 @@ def _bound_meshes(scene: Scene, rig: Object) -> list[Object]:
 def absolute_path(value: str, library: Any = None) -> Path:
     """Never resolve an unsaved Blender-relative path against the working directory."""
     if value.startswith("//") and not (library or bpy.data.filepath):
-        raise ValueError("工程尚未保存，请选择绝对路径")
+        raise ValueError(tr("工程尚未保存，请选择绝对路径", "Choose an absolute path for an unsaved project"))
     path = Path(bpy.path.abspath(value, library=library))
     if not path.is_absolute():
-        raise ValueError("请选择完整的文件或目录路径")
+        raise ValueError(tr("请选择完整的文件或目录路径", "Choose a full file or folder path"))
     return path
 
 
@@ -154,14 +155,16 @@ def extract(rig: Object, scene: Scene) -> list[dict[str, Any]]:
 
 def _validate(rig: Object, meshes: list[Object], changes: dict[str, str]) -> None:
     if not meshes:
-        raise ValueError("未找到通过骨架修改器绑定的网格")
+        raise ValueError(tr("未找到通过骨架修改器绑定的网格", "No mesh uses this armature in an Armature modifier"))
     if set(changes) != set(rig.data.bones.keys()):
-        raise ValueError("骨骼列表已变化，请重新预览")
+        raise ValueError(tr("骨骼列表已变化，请重新预览", "The bone list changed. Preview the names again"))
     seen = validate_targets(changes)
     for mesh in meshes:
         for group in mesh.vertex_groups:
             if group.name not in changes and group.name.casefold() in seen:
-                raise ValueError(f"{mesh.name} 顶点组冲突  {group.name}")
+                raise ValueError(
+                    tr("{} 顶点组冲突  {}", "{} has a conflicting vertex group  {}").format(mesh.name, group.name)
+                )
 
 
 def _rename(items: Iterable[Bone | VertexGroup], changes: dict[str, str]) -> None:
@@ -172,7 +175,7 @@ def _rename(items: Iterable[Bone | VertexGroup], changes: dict[str, str]) -> Non
     for item, target in pending:
         item.name = target
         if item.name != target:
-            raise ValueError(f"名称冲突或过长  {target}")
+            raise ValueError(tr("名称冲突或过长  {}", "Name already used or too long  {}").format(target))
 
 
 def _prepare_mesh(source: Object, copy: Object, rig: Object, changes: dict[str, str]) -> None:
@@ -181,7 +184,9 @@ def _prepare_mesh(source: Object, copy: Object, rig: Object, changes: dict[str, 
     copy.matrix_basis = source.matrix_world.copy()
     if copy.data.shape_keys:
         if copy.data.shape_keys == source.data.shape_keys:
-            raise ValueError(f"无法独立复制形态键  {source.name}")
+            raise ValueError(
+                tr("无法独立复制形态键  {}", "Could not make independent shape keys for {}").format(source.name)
+            )
         copy.data.shape_keys.animation_data_clear()
     for index, slot in enumerate(source.material_slots):
         if slot.link == "OBJECT":
@@ -192,10 +197,10 @@ def _prepare_mesh(source: Object, copy: Object, rig: Object, changes: dict[str, 
         for group in source.vertex_groups:
             copy.vertex_groups.new(name=group.name)
     if copy.vertex_groups.keys() != source.vertex_groups.keys():
-        raise ValueError(f"顶点组复制失败  {source.name}")
+        raise ValueError(tr("顶点组复制失败  {}", "Could not copy vertex groups for {}").format(source.name))
     _rename(copy.vertex_groups, changes)
     if copy.vertex_groups.keys() != [changes.get(group.name, group.name) for group in source.vertex_groups]:
-        raise ValueError(f"顶点组命名检查失败  {source.name}")
+        raise ValueError(tr("顶点组命名检查失败  {}", "Vertex group names do not match on {}").format(source.name))
     copy.modifiers.new("Armature", "ARMATURE").object = rig
 
 
@@ -236,7 +241,7 @@ def create_copy(scene: Scene, rig: Object, changes: dict[str, str], directory: P
             copied = armature.data.bones[changes[bone.name]]
             expected_parent = changes[bone.parent.name] if bone.parent else ""
             if (copied.parent.name if copied.parent else "") != expected_parent:
-                raise ValueError(f"父骨检查失败  {bone.name}")
+                raise ValueError(tr("父骨检查失败  {}", "Parent bone mismatch for {}").format(bone.name))
         for mesh in meshes:
             _prepare_mesh(mesh, duplicate(mesh, bpy.data.meshes), armature, changes)
         layer = output.view_layers[0]
