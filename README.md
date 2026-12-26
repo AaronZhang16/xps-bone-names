@@ -242,6 +242,40 @@ The preview sorts rows for display. TXT files follow the source armature order. 
 
 预览列表会重新排序，TXT 则沿用原骨架顺序。维护导入和批量编辑逻辑时，请用原骨名匹配记录，避免按列表行号错配。
 
+---
+
+## Usage guidelines and disclaimer / 使用说明与免责声明
+
+**For non-commercial use only.** You’re welcome to use and improve this add-on without asking me first. This permission applies only to the add-on. It grants no rights to any MMD model.
+
+Please follow MMD community rules and respect the original model author’s terms. Before you start, read the model’s README or license. If the terms are unclear, ask the author first.
+
+**Recommended uses**
+
+1. Rename bones on models whose authors allow editing.
+2. Convert a model to XPS when its license or the author explicitly allows format conversion.
+3. Practice bone renaming or test a conversion privately, within the author’s terms and without redistributing the model.
+
+You’re responsible for checking what the author allows. Never use this tool to bypass restrictions or share an original, edited or converted model without permission.
+
+If you find a better tool, let me know. I’d love to try it too! Enjoy!
+
+---
+
+**本插件仅限非商业用途。** 欢迎使用和改进这款插件，无需另行征得我的同意。这份许可仅适用于插件本身，不包含任何 MMD 模型的使用授权。
+
+请遵守 MMD 社区规则和模型原作者的使用规定。操作前请阅读模型附带的说明文件或许可协议。如果授权范围不明确，请先向原作者确认。
+
+**推荐使用场景**
+
+1. 为原作者允许修改的模型重命名骨骼。
+2. 在许可协议或原作者明确允许转换格式的前提下，将模型转换为 XPS。
+3. 在授权范围内进行个人学习和测试，不对外分发模型。
+
+请自行确认使用方式符合原作者的规定。严禁利用本插件绕过模型的使用限制，或未经许可对外分发原模型、修改版或格式转换后的模型。
+
+如果你发现了更好用的工具，欢迎告诉我，我也想试试！祝你玩得开心！
+
 [reference]: https://github.com/AaronZhang16/PMX-to-XPS-Bone-Renamer
 [cats-home]: https://github.com/absolute-quantum/cats-blender-plugin
 [cats]: https://github.com/absolute-quantum/cats-blender-plugin/releases
